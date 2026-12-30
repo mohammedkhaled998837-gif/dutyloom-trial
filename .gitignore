@@ -1,0 +1,43 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Python caches and tooling output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+
+# Node tooling (docs preview only)
+node_modules/
+
+# Editor and OS noise
+.DS_Store
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Internal working notes (never product content)
+STATE.md
+TODO.md
+PLAN.md
+NOTES.md
+SCRATCH.md
+JOURNAL.md
+PROGRESS.md
+
+# a working database is never committed
+*.db

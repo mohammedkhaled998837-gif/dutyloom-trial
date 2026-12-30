@@ -1,0 +1,21 @@
+{
+  "name": "dutyloom",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/astral-sh/uv:1": {}
+  },
+  "postCreateCommand": "uv sync --locked --extra dev",
+  "containerEnv": {
+    "DUTYLOOM_ACTOR": "devcontainer",
+    "DUTYLOOM_DB_PATH": "${containerWorkspaceFolder}/dutyloom.db"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["charliermarsh.ruff", "ms-python.mypy-type-checker"],
+      "settings": {
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"]
+      }
+    }
+  }
+}

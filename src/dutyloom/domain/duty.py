@@ -1,0 +1,199 @@
+"""The duty engine.
+
+One declared line in, one duty amount and the rule that produced it out. The
+engine is pure: it is handed a heading, a value, a quantity and whatever
+preference or quota decision the caller already resolved, and it never reads the
+database.
+
+Precedence is deliberate and documented:
+
+1. A heading with a ``de_minimis`` threshold charges nothing at or below it.
+2. A tariff quota, when the line sits inside an open quota, charges the in-quota
+   rate on the part of the quantity that still fits and the normal rate on the
+   remainder. The value is split in the same proportion as the quantity.
+3. A preference program, when the line is eligible, replaces the normal rate on
+   whatever the quota did not already cover.
+4. The heading's minimum and maximum duty clamp the normal duty only. A
+   preference wiped out by a minimum would not be a preference.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from dutyloom.errors import DutyloomError, ErrorCode
+from dutyloom.money import Money
+from dutyloom.quantity import Quantity, min_quantity
+from dutyloom.rates import Rate
+from dutyloom.spec.enums import DutyBasis, RateApplied
+from dutyloom.spec.programs import Quota
+from dutyloom.spec.tariff import Heading
+
+
+@dataclass(frozen=True)
+class DutyOutcome:
+    """The duty charged on one line, and why."""
+
+    duty: Money
+    basis: RateApplied
+    rate_bp: int
+    quota_quantity: Quantity = field(default_factory=lambda: Quantity(0))
+    quota_id: str | None = None
+    note: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "duty": self.duty.format(symbol="$"),
+            "basis": self.basis.value,
+            "rate": Rate(self.rate_bp).format(),
+            "quota_quantity": self.quota_quantity.format(),
+            "quota_id": self.quota_id,
+            "note": self.note,
+        }
+
+
+@dataclass(frozen=True)
+class PreferenceDecision:
+    """A resolved eligibility decision for one line."""
+
+    rate: Rate
+    program_code: str
+
+
+@dataclass(frozen=True)
+class QuotaDecision:
+    """A resolved quota decision: which quota, and how much of it is left."""
+
+    quota_id: str
+    rate: Rate
+    available: Quantity
+
+
+def base_duty(heading: Heading, value: Money, quantity: Quantity) -> Money:
+    """The heading's own duty before any preference, quota or clamp."""
+    if heading.basis is DutyBasis.AD_VALOREM:
+        return heading.ad_valorem_rate.apply(value)
+    if heading.basis is DutyBasis.SPECIFIC:
+        return quantity.times_money(heading.specific_rate)
+    ad_valorem = heading.ad_valorem_rate.apply(value)
+    specific = quantity.times_money(heading.specific_rate)
+    if heading.basis is DutyBasis.COMPOUND_MAX:
+        return ad_valorem if ad_valorem.cents >= specific.cents else specific
+    return ad_valorem if ad_valorem.cents <= specific.cents else specific
+
+
+def clamp(heading: Heading, duty: Money) -> Money:
+    """Apply the heading's minimum and maximum duty."""
+    if heading.min_duty is not None and duty.cents < heading.min_duty.cents:
+        return heading.min_duty
+    if heading.max_duty is not None and duty.cents > heading.max_duty.cents:
+        return heading.max_duty
+    return duty
+
+
+def quota_lowers_the_charge(heading: Heading, quota: Quota) -> bool:
+    """Whether drawing on this quota makes the line cheaper than the heading's own rate.
+
+    The rule used to live in two callers and compare basis points to basis points, which is right for
+    an ad valorem heading and meaningless for a specific one: a specific duty has no ad valorem rate,
+    so every in-quota rate looked equal to it and the quota was never used. A rate that is certainly
+    lower for a specific heading is free, and that is the case worth honouring - the alternative is a
+    quota that silently does nothing.
+    """
+    if heading.basis is DutyBasis.SPECIFIC:
+        return quota.in_quota_rate.basis_points == 0
+    return quota.in_quota_rate.basis_points < heading.ad_valorem_rate.basis_points
+
+
+def compute(
+    heading: Heading,
+    value: Money,
+    quantity: Quantity,
+    *,
+    preference: PreferenceDecision | None = None,
+    quota: QuotaDecision | None = None,
+) -> DutyOutcome:
+    """Charge duty on one line, honouring de minimis, quota and preference."""
+    if heading.de_minimis is not None and value.cents <= heading.de_minimis.cents:
+        return DutyOutcome(
+            duty=Money.zero(),
+            basis=RateApplied.DE_MINIMIS,
+            rate_bp=0,
+            note=(f"value at or below the de minimis threshold of {heading.de_minimis.format(symbol='$')}"),
+        )
+    normal = clamp(heading, base_duty(heading, value, quantity))
+    if quota is not None and quota.available.milli > 0:
+        return _apply_quota(value, quantity, normal, preference, quota)
+    if preference is not None:
+        preferred = clamp(heading, preference.rate.apply(value))
+        chosen = preferred if preferred.cents <= normal.cents else normal
+        return DutyOutcome(
+            duty=chosen,
+            basis=RateApplied.PREFERENCE,
+            rate_bp=preference.rate.basis_points,
+            note=f"preference program {preference.program_code}",
+        )
+    return DutyOutcome(
+        duty=normal,
+        basis=_basis_of(heading),
+        rate_bp=_rate_bp_of(heading),
+    )
+
+
+def _apply_quota(
+    value: Money,
+    quantity: Quantity,
+    normal: Money,
+    preference: PreferenceDecision | None,
+    quota: QuotaDecision,
+) -> DutyOutcome:
+    in_quota_quantity = min_quantity(quantity, quota.available)
+    out_quota_quantity = Quantity(quantity.milli - in_quota_quantity.milli)
+    in_quota_value, out_quota_value = value.allocate([in_quota_quantity.milli, out_quota_quantity.milli])
+    in_quota_duty = quota.rate.apply(in_quota_value)
+    if out_quota_quantity.milli == 0:
+        out_quota_duty = Money.zero()
+    elif preference is not None:
+        out_quota_duty = min_money(preference.rate.apply(out_quota_value), normal)
+    else:
+        share = _proportion(out_quota_quantity, quantity)
+        out_quota_duty = Money(int((Decimal(normal.cents) * share).to_integral_value()))
+    note = f"quota {quota.quota_id}: {in_quota_quantity.format()} at {quota.rate.format()}"
+    if preference is not None and out_quota_quantity.milli > 0:
+        note = f"{note}; remainder at preference {preference.rate.format()}"
+    return DutyOutcome(
+        duty=in_quota_duty + out_quota_duty,
+        basis=RateApplied.QUOTA,
+        rate_bp=quota.rate.basis_points,
+        quota_quantity=in_quota_quantity,
+        quota_id=quota.quota_id,
+        note=note,
+    )
+
+
+def _proportion(part: Quantity, whole: Quantity) -> Decimal:
+    if whole.milli == 0:
+        raise DutyloomError(ErrorCode.INVALID_QUANTITY, "cannot take a proportion of a zero quantity")
+    return Decimal(part.milli) / Decimal(whole.milli)
+
+
+def min_money(left: Money, right: Money) -> Money:
+    return left if left.cents <= right.cents else right
+
+
+def _basis_of(heading: Heading) -> RateApplied:
+    if heading.basis is DutyBasis.SPECIFIC:
+        return RateApplied.SPECIFIC
+    return RateApplied.AD_VALOREM
+
+
+def _rate_bp_of(heading: Heading) -> int:
+    if heading.basis is DutyBasis.SPECIFIC:
+        return 0
+    return heading.ad_valorem_rate.basis_points
+
+
+def exempt() -> DutyOutcome:
+    """A line that is exempt by policy rather than by tariff arithmetic."""
+    return DutyOutcome(duty=Money.zero(), basis=RateApplied.EXEMPT, rate_bp=0)

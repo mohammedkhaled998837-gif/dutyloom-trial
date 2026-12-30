@@ -1,0 +1,16 @@
+# A one-command local instance: the database lives in a named volume so it
+# survives `docker compose down`, and the container runs as a non-root user.
+services:
+  dutyloom:
+    build: .
+    image: dutyloom:local
+    environment:
+      DUTYLOOM_ACTOR: ${DUTYLOOM_ACTOR:-operator}
+      DUTYLOOM_DB_PATH: /data/dutyloom.db
+      DUTYLOOM_LOG_LEVEL: ${DUTYLOOM_LOG_LEVEL:-info}
+    volumes:
+      - dutyloom-data:/data
+    command: ["data", "health"]
+
+volumes:
+  dutyloom-data:
