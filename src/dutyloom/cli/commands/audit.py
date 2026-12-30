@@ -6,8 +6,8 @@ from pathlib import Path
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload
+from dutyloom.clock import parse_bound
 from dutyloom.errors import ExitCode
 from dutyloom.io.audit_export import export_audit, verify_audit_export
 from dutyloom.reports import audit_summary
@@ -25,7 +25,7 @@ def audit_group() -> None:
 @click.option("--actor", default=None)
 @click.option("--action", default=None, help="Only this action, e.g. waive or hold.")
 @click.option("--since", default=None, help="ISO-8601 instant with an offset.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=100, show_default=True)
 @click.option("--offset", type=int, default=0, show_default=True)
 @click.pass_context
@@ -49,8 +49,8 @@ def audit_list(
                 entity_id=entity_id,
                 actor=actor,
                 action=action,
-                since=parse_instant(since) if since else None,
-                until=parse_instant(until) if until else None,
+                since=parse_bound(since, repos.session.timezone) if since else None,
+                until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
                 limit=limit,
                 offset=offset,
             )
@@ -64,7 +64,7 @@ def audit_list(
 @click.argument("path", type=click.Path(dir_okay=False, path_type=Path))
 @click.option("--entity", default=None, help="Only events about one entity type.")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=50000, show_default=True)
 @click.option("--force", is_flag=True, help="Replace the file if it is already there.")
 @click.pass_context
@@ -83,8 +83,8 @@ def audit_export_command(
         result = export_audit(
             repos,
             path,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
             entity=entity,
             limit=limit,
             force=force,
@@ -98,7 +98,7 @@ def audit_export_command(
 
 @audit_group.command("summary")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=20, show_default=True, help="Rows per list.")
 @click.option(
     "--by-day",
@@ -126,8 +126,8 @@ def audit_summary_command(
     with app.read() as repos:
         summary = audit_summary.build(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
             limit=limit,
         )
     if by_day and by_action:

@@ -18,6 +18,7 @@ from typing import Any
 
 from dutyloom.clock import format_instant
 from dutyloom.domain.context import Repos
+from dutyloom.domain.refunds import claimable
 from dutyloom.money import Money
 from dutyloom.spec.enums import RefundState
 from dutyloom.store.traders_repo import TraderFilter
@@ -37,7 +38,7 @@ class RefundGapRow:
 
     @property
     def gap(self) -> Money:
-        return Money(max(0, self.credit.cents - self.claimed.cents))
+        return claimable(self.credit, self.claimed)
 
     def to_dict(self) -> dict[str, Any]:
         return {

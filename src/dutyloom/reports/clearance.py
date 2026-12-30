@@ -9,10 +9,10 @@ drifts upward is the first sign a desk has taken on more than it can process.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC, day_of, elapsed_days
+from dutyloom.clock import elapsed_days, month_key
 from dutyloom.domain.context import Repos
 from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
@@ -128,12 +128,6 @@ def median_of(values: list[int]) -> int:
     if len(ordered) % 2:
         return ordered[middle]
     return (ordered[middle - 1] + ordered[middle]) // 2
-
-
-def month_key(instant: datetime, tz: tzinfo = UTC) -> str:
-    """The lodgement month on the desk calendar."""
-    day = day_of(instant, tz)
-    return f"{day.year:04d}-{day.month:02d}"
 
 
 def build(

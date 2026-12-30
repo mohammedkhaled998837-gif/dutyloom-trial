@@ -25,6 +25,7 @@ from dutyloom.domain.context import Repos
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.io.paths import require_writable
 from dutyloom.store.audit_repo import AuditFilter
+from dutyloom.store.sql import require_window
 
 GENESIS: str = "0" * 64
 MAX_EXPORT_ROWS: int = 50_000
@@ -93,16 +94,10 @@ def export_audit(
             f"an audit export holds between 1 and {MAX_EXPORT_ROWS} rows",
             details={"limit": limit},
         )
-    if since is not None and until is not None and since > until:
-        raise DutyloomError(
-            ErrorCode.INVALID_PERIOD,
-            "the export window ends before it starts",
-            details={"since": since.isoformat(), "until": until.isoformat()},
-        )
-    events = repos.audit.all(AuditFilter(entity=entity, since=since, limit=limit))
+    if since is not None and until is not None:
+        require_window(since, until)
+    events = repos.audit.all(AuditFilter(entity=entity, since=since, until=until, limit=limit))
     ordered = sorted(events, key=lambda event: (event.at, event.id))
-    if until is not None:
-        ordered = [event for event in ordered if event.at <= until]
     previous = GENESIS
     lines: list[str] = []
     for sequence, event in enumerate(ordered, start=1):

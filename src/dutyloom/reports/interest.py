@@ -5,10 +5,8 @@ charge grows with the days, and a broker writing off a bad quarter needs to know
 actually carried it. This report takes the interest at the end of the month and subtracts the
 interest at its start, so the difference is what that month added.
 
-The figure is computed on the balance as it stands now, not on a reconstructed historical
-balance: payments are applied to the oldest charge first, so a balance at a past date cannot
-be recovered from the allocation rows without inventing an ordering the ledger never recorded.
-The report says so in its own output rather than leaving a reader to assume otherwise.
+The balance and decisions are those in force at the end of the requested window.
+Both endpoints use that same principal so the difference measures elapsed days.
 """
 
 from __future__ import annotations
@@ -19,12 +17,11 @@ from typing import Any
 
 from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
 from dutyloom.ledger.balances import interest_for
 from dutyloom.money import Money
 from dutyloom.reports.month_close import MonthWindow
 
-BASIS = "balance_today"
+BASIS = "balance_at_close"
 
 
 @dataclass(frozen=True)
@@ -132,9 +129,7 @@ def month_days(window: MonthWindow, today: date) -> tuple[date, date]:
     start = day_of(window.starts_at, window.tz)
     last = day_of(window.ends_at, window.tz) - timedelta(days=1)
     end = min(last, today)
-    # A month that has not started yet has no days inside it: clamp so the caller gets an
-    # empty span instead of an end before the start, which would read as negative interest.
-    return start, max(start, end)
+    return start, end
 
 
 def build(
@@ -154,21 +149,56 @@ def build(
     now = repos.session.clock.now()
     today = day_of(now, repos.session.timezone)
     start, end = month_days(window, today)
+    if end < start:
+        return InterestReport(window=window, lines=(), as_of=now)
+    cutoff = min(window.ends_at, repos.session.tomorrow())
+    lines = lines_before(repos, trader_id, cutoff, start, end, respect_waiver=respect_waiver)
+    return InterestReport(window=window, lines=lines, as_of=now)
+
+
+def lines_before(
+    repos: Repos,
+    trader_id: str | None,
+    cutoff: datetime,
+    start: date,
+    end: date,
+    *,
+    respect_waiver: bool = True,
+) -> tuple[InterestLine, ...]:
+    """For both the month and a statement, exclude later payments and decisions."""
+    waived = {
+        row.assessment_id
+        for row in repos.waivers.all_waivers()
+        if row.waived_at < cutoff
+        and (row.revoked_at is None or row.revoked_at >= cutoff)
+        and (row.expires_on is None or row.expires_on >= end)
+    }
+    disputed = {
+        row.assessment_id
+        for row in repos.disputes.all()
+        if row.opened_at < cutoff and (row.resolved_at is None or row.resolved_at >= cutoff)
+    }
     lines: list[InterestLine] = []
-    for assessment in repos.assessments.outstanding(trader_id):
-        outstanding = balance_for(repos, assessment).outstanding
+    for aid, outstanding in repos.assessments.balances_before(cutoff, trader_id).items():
         if outstanding.cents == 0:
             continue
+        assessment = repos.assessments.get(aid)
         declaration = repos.declarations.get(assessment.declaration_id)
-        due_on = day_of(declaration.lodged_at or declaration.created_at, repos.session.timezone)
-        at_end = interest_for(repos, assessment, due_on=due_on, as_of=end, respect_waiver=respect_waiver)
-        at_start = interest_for(
-            repos,
-            assessment,
-            due_on=due_on,
-            as_of=start - timedelta(days=1),
-            respect_waiver=respect_waiver,
-        )
+        lodged = min(declaration.lodged_at or assessment.created_at, assessment.created_at)
+        due_on = day_of(lodged, repos.session.timezone)
+        at_end = at_start = Money.zero()
+        if not respect_waiver or (aid not in waived and aid not in disputed):
+            at_end = interest_for(
+                repos, assessment, due_on=due_on, as_of=end, respect_waiver=False, outstanding=outstanding
+            )
+            at_start = interest_for(
+                repos,
+                assessment,
+                due_on=due_on,
+                as_of=start - timedelta(days=1),
+                respect_waiver=False,
+                outstanding=outstanding,
+            )
         in_month = Money(max(0, at_end.cents - at_start.cents))
         lines.append(
             InterestLine(
@@ -177,9 +207,9 @@ def build(
                 outstanding=outstanding,
                 interest_in_month=in_month,
                 interest_to_date=at_end,
-                waived=repos.waivers.active_for(assessment.id) is not None,
-                disputed=repos.disputes.open_for(assessment.id) is not None,
+                waived=aid in waived,
+                disputed=aid in disputed,
             )
         )
     lines.sort(key=lambda line: (-line.interest_in_month.cents, line.declaration))
-    return InterestReport(window=window, lines=tuple(lines), as_of=now)
+    return tuple(lines)

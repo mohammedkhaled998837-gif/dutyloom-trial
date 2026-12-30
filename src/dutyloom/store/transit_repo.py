@@ -120,13 +120,14 @@ class TransitBook:
         second attempt reads as the mistake it is instead of as success.
         """
         current = self.get_transit(transit_id)
+        self.session.require_occurred(closed_at)
         if current.state is TransitState.CLOSED:
             raise DutyloomError(
                 ErrorCode.CONFLICT,
                 "this movement is already closed",
                 details={"transit": current.id},
             )
-        if current.state is TransitState.EXPIRED:
+        if current.state is TransitState.EXPIRED or current.is_overdue(closed_at):
             raise DutyloomError(
                 ErrorCode.CONFLICT,
                 "this movement lapsed before it was closed; the lapse is the record",

@@ -154,11 +154,15 @@ class PlansRepo:
         )
         return [PaymentPlan.from_row(row, self._instalments(text_of(row, "id"))) for row in rows]
 
-    def all_open(self) -> list[PaymentPlan]:
+    def all_open(self, trader_id: str | None = None) -> list[PaymentPlan]:
         """Every plan that still has an instalment owing, earliest due first."""
         rows = self.session.query(
             f"SELECT {_PLAN_COLUMNS} FROM payment_plans "
-            "WHERE closed_at IS NULL AND cancelled_at IS NULL ORDER BY created_at ASC"
+            "WHERE closed_at IS NULL AND cancelled_at IS NULL "
+            "AND (? IS NULL OR assessment_id IN (SELECT a.id FROM assessments a "
+            "JOIN declarations d ON d.id = a.declaration_id WHERE d.trader_id = ?)) "
+            "ORDER BY created_at ASC",
+            (trader_id, trader_id),
         )
         plans = [PaymentPlan.from_row(row, self._instalments(text_of(row, "id"))) for row in rows]
         return [plan for plan in plans if not plan.is_settled and not plan.is_cancelled]

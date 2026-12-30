@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, require_limit, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.domain.payment_search import PaymentSearchService
 from dutyloom.domain.validation import require_code
 
@@ -22,7 +22,7 @@ def register_payment_find(group: click.Group) -> None:
     @click.option("--amount", default=None, help="The exact amount, e.g. 889.83.")
     @click.option("--trader", "trader_code", default=None)
     @click.option("--since", "since_text", default=None, help="ISO-8601 instant received on or after.")
-    @click.option("--until", "until_text", default=None, help="ISO-8601 instant received on or before.")
+    @click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
     @click.option("--unapplied-only", is_flag=True, help="Only payments still holding money.")
     @click.option("--limit", type=int, default=200, show_default=True)
     @click.pass_context
@@ -47,8 +47,8 @@ def register_payment_find(group: click.Group) -> None:
                 reference=reference,
                 amount=amount,
                 trader_id=trader_id,
-                start=parse_instant(since_text) if since_text else None,
-                end=parse_instant(until_text) if until_text else None,
+                start=parse_bound(since_text, repos.session.timezone) if since_text else None,
+                end=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
                 unapplied_only=unapplied_only,
                 limit=limit,
             )

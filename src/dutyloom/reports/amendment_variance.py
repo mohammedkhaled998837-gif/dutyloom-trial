@@ -120,15 +120,16 @@ def build(
     """Read every amended declaration in the window and what its versions did to the charge."""
     report = AmendmentVariance()
     declarations = repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=limit))
-    for declaration in declarations:
+    for current in declarations:
+        declaration = repos.declarations.before(current, until)
         if declaration.void_reason is not None:
             continue
         versions = repos.assessments.versions(declaration.id)
+        if until is not None:
+            versions = [version for version in versions if version.created_at < until]
         if len(versions) < 2:
             continue
         if since is not None and versions[-1].created_at < since:
-            continue
-        if until is not None and versions[0].created_at > until:
             continue
         report.movements.append(
             Movement(
@@ -137,17 +138,19 @@ def build(
                 versions=len(versions),
                 before=versions[0].total,
                 after=versions[-1].total,
-                reason=_reason(repos, declaration.id),
+                reason=_reason(repos, declaration.id, until=until),
             )
         )
     report.movements.sort(key=lambda row: -abs(row.delta.cents))
     return report
 
 
-def _reason(repos: Repos, declaration_id: str) -> str:
+def _reason(repos: Repos, declaration_id: str, *, until: datetime | None = None) -> str:
     """The last reason given when this declaration was amended, or a plain fallback."""
     events = repos.audit.all(
-        AuditFilter(entity="declaration", entity_id=declaration_id, action="transition", limit=None)
+        AuditFilter(
+            entity="declaration", entity_id=declaration_id, action="transition", until=until, limit=None
+        )
     )
     for event in events:
         if str(event.payload.get("to") or "") != "amended":

@@ -77,18 +77,7 @@ def overpaid(repos: Repos, assessment_id: str) -> Money:
     """
     assessment = repos.assessments.get(assessment_id)
     declaration = repos.declarations.get(assessment.declaration_id)
-    allocated = repos.assessments.allocated_total(assessment.id)
-    excess = max(0, allocated - assessment.total.cents)
-    return Money(excess + repos.billing.credit_balance(declaration.trader_id).cents)
-
-
-"""Which claims hold money against an overpayment.
-
-A rejected claim was refused and a withdrawn one was taken back, so neither can be paid out and
-neither should shrink what the trader may still claim. A paid claim has already left the credit
-balance, so counting it again would subtract the same money twice. `RefundClaim.is_open` is the
-rule; opening, amending and reopening a claim each used to answer it with a different set.
-"""
+    return repos.billing.credit_balance(declaration.trader_id)
 
 
 def claimable(available: Money, held: Money) -> Money:
@@ -102,20 +91,11 @@ class RefundService:
     def __init__(self, repos: Repos) -> None:
         self.repos = repos
 
-    def _held(self, key: str, *, except_claim: str | None = None) -> Money:
-        """What other live claims already hold, by trader code or by assessment id.
-
-        Opening a claim asks against the trader's claims and amending or reopening one asks
-        against the assessment's, but the rule about which states hold money is one rule.
-        """
-        claims = (
-            self.repos.refunds.for_assessment(key)
-            if key.startswith("asm_")
-            else self.repos.refunds.for_trader(key)
-        )
-        return Money(
-            sum(other.amount.cents for other in claims if other.id != except_claim and other.is_open)
-        )
+    def _budget(self, trader_id: str, *, except_claim: str | None = None) -> tuple[Money, Money, Money]:
+        """An amendment or payment may use its own reservation, never another claim's."""
+        held = self.repos.billing.credit_balance(trader_id)
+        free = self.repos.billing.credit_balance(trader_id, reserve_claims=True, except_claim=except_claim)
+        return held, held - free, free
 
     def open_claim(self, assessment_id: str, *, amount: Money, reason: str) -> RefundClaim:
         """Claim back part or all of what the assessment was overpaid."""
@@ -124,9 +104,7 @@ class RefundService:
         )
         assessment = self.repos.assessments.get(assessment_id)
         declaration = self.repos.declarations.get(assessment.declaration_id)
-        available = overpaid(self.repos, assessment.id)
-        already = self._held(declaration.trader_id)
-        left = claimable(available, already)
+        available, already, left = self._budget(declaration.trader_id)
         require_positive(amount, what="refund claim")
         if amount.cents > left.cents:
             raise DutyloomError(
@@ -197,9 +175,7 @@ class RefundService:
                 details={"claim": claim.id, "state": claim.state.value},
             )
         require_positive(amount, what="refund claim")
-        available = overpaid(self.repos, claim.assessment_id)
-        already = self._held(claim.assessment_id, except_claim=claim.id)
-        left = claimable(available, already)
+        available, already, left = self._budget(claim.trader_id, except_claim=claim.id)
         if amount.cents > left.cents:
             raise DutyloomError(
                 ErrorCode.INVALID_MONEY,
@@ -244,9 +220,7 @@ class RefundService:
                 f"only a withdrawn claim reopens; this one is {claim.state.value}",
                 details={"claim": claim.id, "state": claim.state.value},
             )
-        available = overpaid(self.repos, claim.assessment_id)
-        already = self._held(claim.assessment_id, except_claim=claim.id)
-        left = claimable(available, already)
+        available, already, left = self._budget(claim.trader_id, except_claim=claim.id)
         if claim.amount.cents > left.cents:
             raise DutyloomError(
                 ErrorCode.INVALID_MONEY,
@@ -299,18 +273,12 @@ class RefundService:
         claim = self.repos.refunds.get(claim_id)
         assessment = self.repos.assessments.get(claim.assessment_id)
         declaration = self.repos.declarations.get(assessment.declaration_id)
-        claimed = Money(
-            sum(
-                other.amount.cents
-                for other in self.repos.refunds.for_assessment(claim.assessment_id)
-                if other.state not in {RefundState.WITHDRAWN, RefundState.REJECTED}
-            )
-        )
+        held, claimed, _ = self._budget(claim.trader_id)
         return RefundFile(
             claim=claim,
             declaration=declaration.number,
             trader=self.repos.traders.get(claim.trader_id).code,
-            overpaid=overpaid(self.repos, claim.assessment_id),
+            overpaid=held,
             claimed=claimed,
             can_withdraw=claim.state in WITHDRAWABLE,
         )
@@ -325,7 +293,12 @@ class RefundService:
                 f"a claim in {claim.state.value} cannot become {target.value}",
                 details={"claim": claim.id, "state": claim.state.value},
             )
-        return self.repos.refunds.transition(claim.id, target, note=note, reference=reference)
+        parts = None
+        if target is RefundState.PAID:
+            parts = self.repos.billing.return_parts(claim.trader_id, claim.amount, except_claim=claim.id)
+        return self.repos.refunds.transition(
+            claim.id, target, note=note, reference=reference, receipt_cents=parts
+        )
 
 
 __all__ = ["RefundFile", "RefundService", "overpaid"]

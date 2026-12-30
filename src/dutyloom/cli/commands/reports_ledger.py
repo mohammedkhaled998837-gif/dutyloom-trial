@@ -11,8 +11,8 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.commands.reports import reports_group
-from dutyloom.cli.common import app_of, emit_payload, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.money import Money
 from dutyloom.reports import (
     bad_debt,
@@ -94,7 +94,7 @@ def report_refunds(
 
 @reports_group.command("recoveries")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to end at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--by-trader", is_flag=True, help="Fold the recoveries per trader.")
 @click.pass_context
 def report_recoveries(ctx: click.Context, since: str | None, until: str | None, by_trader: bool) -> int:
@@ -103,8 +103,8 @@ def report_recoveries(ctx: click.Context, since: str | None, until: str | None, 
     with app.read() as repos:
         report = recoveries.build(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
         )
     payload = report.to_dict()
     payload["grouped_by"] = "trader" if by_trader else "recovery"
@@ -117,7 +117,7 @@ def report_recoveries(ctx: click.Context, since: str | None, until: str | None, 
 
 @reports_group.command("trial-balance")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to end at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_trial_balance(ctx: click.Context, since: str | None, until: str | None) -> int:
     """Every movement in a period, and the position at the end of it."""
@@ -125,8 +125,8 @@ def report_trial_balance(ctx: click.Context, since: str | None, until: str | Non
     with app.read() as repos:
         report = trial_balance.build(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
         )
     return emit_payload(ctx, report.to_dict(), title="trial balance")
 
@@ -142,7 +142,7 @@ def report_bad_debt(ctx: click.Context, month_text: str | None, months: int) -> 
         window = (
             MonthWindow.parse(month_text, tz=app.settings.tz())
             if month_text
-            else bad_debt.current_window(repos.today())
+            else MonthWindow(repos.today().year, repos.today().month, tz=repos.session.timezone)
         )
         trend = bad_debt.build(repos, window, months=months)
     payload = trend.to_dict()
@@ -183,7 +183,7 @@ def report_exposure(ctx: click.Context, trader_code: str | None, min_interest: s
 
 @reports_group.command("statements")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_statements(ctx: click.Context, since: str | None, until: str | None) -> int:
     """One statement per trader with a balance, and the totals across the book."""
@@ -191,8 +191,8 @@ def report_statements(ctx: click.Context, since: str | None, until: str | None) 
     with app.read() as repos:
         batch = statement_report.build_batch(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
         )
     return emit_payload(ctx, batch.to_dict(), title="statements")
 

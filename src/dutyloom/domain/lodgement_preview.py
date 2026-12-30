@@ -19,14 +19,15 @@ uses, so a preview that says the quota is short is the answer the lodge would gi
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
+from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.domain.declarations import DeclarationService
 from dutyloom.domain.duty import quota_lowers_the_charge
 from dutyloom.quantity import Quantity
-from dutyloom.spec.declarations import DeclarationLine
+from dutyloom.spec.declarations import Declaration, DeclarationLine
 from dutyloom.spec.enums import DeclarationState
 
 __all__ = ["LodgementPreview", "QuotaProjection"]
@@ -92,9 +93,16 @@ class LodgementPreview:
         self.repos = repos
         self.as_of = as_of or repos.today()
 
-    def preview(self, declaration_id: str) -> Preview:
+    def preview(self, declaration_id: str, *, at: datetime | None = None) -> Preview:
         """The checks, the charge and the quota impact, in that order."""
         declaration = self.repos.declarations.get(declaration_id)
+        if at is not None:
+            return LodgementPreview(self.repos, as_of=day_of(at, self.repos.session.timezone))._preview_at(
+                declaration, at
+            )
+        return self._preview_at(declaration, self.repos.session.clock.now())
+
+    def _preview_at(self, declaration: Declaration, at: datetime) -> Preview:
         service = DeclarationService(self.repos, as_of=self.as_of)
         # The same rule the lodge keeps, asked the same way: an amended declaration can be
         # lodged again, so its preview has to be answered rather than refused.
@@ -104,7 +112,7 @@ class LodgementPreview:
         # A draft with no lines has no charge to quote, and the quote refuses to invent one. The
         # checks already say the line is missing, so the preview answers that instead of raising:
         # a preview that raises tells the broker less than the refusal the lodge gives.
-        charge = service.preview(declaration.id) if lines else None
+        charge = service.preview(declaration.id, at=at) if lines else None
         return Preview(
             declaration=declaration.number,
             ready=checks.ready,

@@ -141,7 +141,7 @@ class TestRefunds:
         rows = _json(cli("report", "statement", "--trader", "ACME"))["rows"]
         refunds = [row for row in rows if row["kind"] == "refund"]
         assert len(refunds) == 1
-        assert refunds[0]["amount"] == "-$5.00"
+        assert refunds[0]["amount"] == "$5.00"
 
 
 class TestReportsAgree:

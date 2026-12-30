@@ -146,12 +146,17 @@ def build(
     payments = repos.billing.payments_in_window(
         start=window.starts_at, end=window.ends_at, trader_id=trader_id
     )
+    returns = repos.billing.payments_in_window(
+        start=window.starts_at, end=window.ends_at, trader_id=trader_id, reversals=True
+    )
     by_method: dict[PaymentMethod, list[Payment]] = {}
     for payment in payments:
         by_method.setdefault(payment.method, []).append(payment)
+    for payment in returns:
+        by_method.setdefault(payment.method, [])
     buckets: list[MethodBucket] = []
     for method, members in by_method.items():
-        reversed_total = sum(payment.amount.cents for payment in members if payment.is_reversed)
+        reversed_total = sum(payment.amount.cents for payment in returns if payment.method == method)
         buckets.append(
             MethodBucket(
                 method=method.value,
@@ -167,12 +172,16 @@ def build(
         window=window,
         buckets=tuple(buckets),
         as_of=repos.session.clock.now(),
-        traders=by_trader(repos, payments, reversed_only=reversed_only),
+        traders=by_trader(repos, payments, returns=returns, reversed_only=reversed_only),
     )
 
 
 def by_trader(
-    repos: Repos, payments: list[Payment], *, reversed_only: bool = False
+    repos: Repos,
+    payments: list[Payment],
+    *,
+    returns: list[Payment] | None = None,
+    reversed_only: bool = False,
 ) -> tuple[TraderCollections, ...]:
     """Fold the month's receipts per trader, the largest net first.
 
@@ -184,13 +193,19 @@ def by_trader(
     grouped: dict[str, list[Payment]] = {}
     for payment in payments:
         grouped.setdefault(payment.trader_id, []).append(payment)
+    returned: dict[str, list[Payment]] = {}
+    if returns is None:
+        returns = [payment for payment in payments if payment.is_reversed]
+    for payment in returns:
+        grouped.setdefault(payment.trader_id, [])
+        returned.setdefault(payment.trader_id, []).append(payment)
     rows = [
         TraderCollections(
             trader=repos.traders.get(trader_id).code,
             count=len(members),
             received=Money(sum(member.amount.cents for member in members)),
-            reversed_amount=Money(sum(member.amount.cents for member in members if member.is_reversed)),
-            methods=tuple(sorted({member.method.value for member in members})),
+            reversed_amount=Money(sum(member.amount.cents for member in returned.get(trader_id, []))),
+            methods=tuple(sorted({member.method.value for member in members + returned.get(trader_id, [])})),
         )
         for trader_id, members in grouped.items()
     ]

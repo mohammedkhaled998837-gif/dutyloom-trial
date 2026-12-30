@@ -10,8 +10,8 @@ from pathlib import Path
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, require_limit
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit
+from dutyloom.clock import parse_bound
 from dutyloom.errors import ExitCode
 from dutyloom.reports import (
     document_gaps,
@@ -95,13 +95,17 @@ def register_report_documents(group: click.Group) -> None:
 
     @group.command("documents")
     @click.option("--since", "since_text", required=True, help="ISO-8601 instant the register starts at.")
-    @click.option("--until", "until_text", required=True, help="ISO-8601 instant the register ends at.")
+    @click.option("--until", "until_text", required=True, help=WINDOW_END_HELP)
     @click.pass_context
     def report_documents(ctx: click.Context, since_text: str, until_text: str) -> int:
         """The documents filed in a period, with the declaration behind each one."""
         app = app_of(ctx)
         with app.read() as repos:
-            register = documents.build(repos, start=parse_instant(since_text), end=parse_instant(until_text))
+            register = documents.build(
+                repos,
+                start=parse_bound(since_text, repos.session.timezone),
+                end=parse_bound(until_text, repos.session.timezone, upper=True),
+            )
         return emit_payload(ctx, register.to_dict(), title="documents filed")
 
     @group.command("lodgement-queue")

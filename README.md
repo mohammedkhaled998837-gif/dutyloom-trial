@@ -109,7 +109,7 @@ December lands in March and the month close reports the charge beside the money.
 
 A payment the bank returns is not deleted: `payment reverse` keeps it, records the
 reason, undoes its allocations, and puts the declarations it paid back to owing.
-The month-close report then counts it as returned rather than collected.
+The month-close report counts the receipt when it arrived and the return when it happened.
 
 ## Loading a schedule safely
 
@@ -130,7 +130,7 @@ happened rather than what a second validator believes would happen.
 ```bash
 dutyloom data health                                  # is this database trustworthy?
 dutyloom data metrics --output prometheus             # for a scraper
-dutyloom data backup backups/                         # the directory is the argument
+dutyloom data backup backups/dutyloom-20260301.db    # give the output filename
 dutyloom data verify backups/dutyloom-20260301.db     # checksum before you rely on it
 ```
 

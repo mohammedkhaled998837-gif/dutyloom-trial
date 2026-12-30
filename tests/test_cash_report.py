@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 
-from dutyloom.clock import UTC
+import pytest
+
 from dutyloom.domain.context import Repos
 from dutyloom.domain.refunds import RefundService
 from dutyloom.money import Money
@@ -32,21 +32,17 @@ def _pay(repos: Repos, cents: int, *, reference: str) -> str:
             trader_id=declaration.trader_id,
             amount=Money(cents),
             method=PaymentMethod.TRANSFER,
-            received_at=datetime.now(tz=UTC),
+            received_at=repos.session.clock.now(),
             reference=reference,
         )
     )
     return payment.id
 
 
+@pytest.mark.usefixtures("pinned")
 class TestCashReport:
     def _window(self, repos: Repos) -> MonthWindow:
-        """The month the CLI's own clock is in, which is where the fixtures land.
-
-        The store fixture has a pinned clock; the CLI does not, so a window built
-        from the fixture clock would look at a month nothing was written in.
-        """
-        return cash.current_window(datetime.now(tz=UTC).date())
+        return cash.current_window(repos.today())
 
     def _fixture_window(self, repos: Repos) -> MonthWindow:
         """The month the store fixture's clock is in, where service writes land."""
@@ -79,7 +75,7 @@ class TestCashReport:
         reports are read side by side.
         """
         payment_id = _pay(repos, 25000, reference="IN-2")
-        repos.billing.reverse_payment(payment_id, reason="bounced", at=datetime.now(tz=UTC))
+        repos.billing.reverse_payment(payment_id, reason="bounced", at=repos.session.clock.now())
         report = cash.build(repos, self._window(repos))
         assert report.received.count == 1
         assert report.received.total.cents == 25000

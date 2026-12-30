@@ -15,11 +15,12 @@ disagree with the page it came from.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
-from dutyloom.reports import amendments, drawback, duty_by_month, exceptions, holds, methods, voids
+from dutyloom.reports import amendments, drawback, duty_by_month, exceptions, inspections, methods, voids
 from dutyloom.reports.month_close import MonthWindow
 
 
@@ -37,7 +38,7 @@ class DigestReport:
     amendments_delta: Money
     holds: int
     holds_outstanding: Money
-    exceptions: int
+    exceptions: int | None
     closing_drawbacks: int
 
     @property
@@ -69,20 +70,35 @@ class DigestReport:
 
 
 def build(repos: Repos, window: MonthWindow) -> DigestReport:
-    """Read the month's figures from the reports that own them.
-
-    Every number comes from the same function the dedicated report calls, with the same window,
-    so a reader who opens that report afterwards sees the same figure. Where a report needs a
-    wider horizon than one month - the exception list is a today list, not a monthly one - the
-    digest says so in the field name rather than pretending the number is monthly.
-    """
+    """Dated movements and positions through this month. The live task queue has no history."""
     month = duty_by_month.build(repos, window, months=1).months[-1]
     taken = methods.build(repos, window)
-    cancelled = voids.build(repos)
-    amended = amendments.build(repos, biggest=1)
-    held = holds.build(repos)
-    todo = exceptions.build(repos)
-    closing = drawback.build(repos)
+    start, end = window.starts_at, window.ends_at
+    cancelled = voids.build(repos, since=start, until=end)
+    amended = amendments.build(repos, biggest=None, since=start, until=end)
+    now = repos.session.clock.now()
+    live = start <= now < end
+    at = min(now, end - timedelta(microseconds=1))
+    held = {
+        episode.declaration
+        for episode in inspections.build(repos, until=end).episodes
+        if episode.released_at is None
+    }
+    balances = repos.assessments.balances_before(end)
+    stuck = Money(
+        sum(
+            amount.cents
+            for aid, amount in balances.items()
+            if amount.cents
+            and repos.declarations.get(repos.assessments.get(aid).declaration_id).number in held
+        )
+    )
+    closing = sum(
+        1
+        for claim in repos.drawback.all(limit=None)
+        if repos.drawback.state_before(claim, end) in drawback.OPEN
+        and drawback.days_left_for(claim, at, repos.session.timezone) <= drawback.CLOSING_DAYS
+    )
     return DigestReport(
         window=window,
         charged=month.assessed,
@@ -92,10 +108,10 @@ def build(repos: Repos, window: MonthWindow) -> DigestReport:
         void_charge=cancelled.charge,
         amendments=amended.amended,
         amendments_delta=amended.net_delta,
-        holds=len(held.lines),
-        holds_outstanding=held.at_stake,
-        exceptions=len(todo.items),
-        closing_drawbacks=len(closing.lines),
+        holds=len(held),
+        holds_outstanding=stuck,
+        exceptions=len(exceptions.build(repos).items) if live else None,
+        closing_drawbacks=closing,
     )
 
 

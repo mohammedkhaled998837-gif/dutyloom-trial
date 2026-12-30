@@ -138,7 +138,7 @@ class RefundsRepo:
     ) -> list[RefundClaim]:
         """Refunds that left the account between two instants."""
         require_window(start, end)
-        sql = f"SELECT {_COLUMNS} FROM refund_claims WHERE state = 'paid' AND paid_at >= ? AND paid_at <= ?"
+        sql = f"SELECT {_COLUMNS} FROM refund_claims WHERE state = 'paid' AND paid_at >= ? AND paid_at < ?"
         params: list[object] = [format_instant(start), format_instant(end)]
         if trader_id is not None:
             sql += " AND trader_id = ?"
@@ -190,10 +190,13 @@ class RefundsRepo:
         note: str | None = None,
         reference: str | None = None,
         at: datetime | None = None,
+        receipt_cents: dict[str, int] | None = None,
     ) -> RefundClaim:
         """Move a claim on, stamping the column that belongs to the new state."""
         claim = self.get(claim_id)
-        moment = format_instant(at or self.session.clock.now())
+        instant = at or self.session.clock.now()
+        self.session.require_occurred(instant)
+        moment = format_instant(instant)
         column = {
             RefundState.SUBMITTED: "submitted_at",
             RefundState.APPROVED: "decided_at",
@@ -213,9 +216,10 @@ class RefundsRepo:
             params.append(reference)
         params.append(claim_id)
         self.session.execute(f"UPDATE refund_claims SET {', '.join(assignments)} WHERE id = ?", tuple(params))
-        self.session.record(
-            "refund_claim", claim_id, state.value, {"from": claim.state.value, "note": note or ""}
-        )
+        detail: dict[str, object] = {"from": claim.state.value, "note": note or ""}
+        if receipt_cents:
+            detail["receipt_cents"] = receipt_cents
+        self.session.record("refund_claim", claim_id, state.value, detail)
         return self.get(claim_id)
 
 

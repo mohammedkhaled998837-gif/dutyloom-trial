@@ -5,6 +5,26 @@ the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Money given back to a trader can no longer be refunded a second time or settle another charge.
+- A movement at midnight on the first of a month belongs to that month only, in every report, and
+  the days on which Cairo's clock changes are read as the 23 or 25 hours they have.
+- A receipt, refund, reversal, lodgement, recovery or settlement dated after today is refused.
+- A bond's used amount is always the sum of its open draws: a part settlement reduces the oldest
+  draw, one declaration never frees another's, and a closed bond takes no settlement.
+- A returned payment stays in the month it arrived, and its return is shown in the month it left.
+- Every report asked for one trader holds that trader's figures only.
+- An export of declarations, lines and payments can be imported again with the same duty.
+- Closing a transit after its deadline is refused before the sweep has run, so the lapse stays.
+- A month that has not started accrues no interest.
+- The backup steps in the README run as written.
+
+### Changed
+
+- Lodging values the goods at the exchange rate in force at the lodgement instant, and names both
+  rates when the draft held another one.
+
 ## [0.7.583] - 2026-12-30
 
 ### Fixed

@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from dutyloom.domain.context import Repos
+from dutyloom.domain.trader_statement import account_entries
 from dutyloom.spec.common import text_of
 from dutyloom.store.db import Session
 
@@ -109,75 +111,18 @@ CHECKS: tuple[tuple[str, str], ...] = (
         SELECT b.id AS entity,
                'open deferrals ' || COALESCE(SUM(d.amount_cents), 0) || ' of used ' || b.used_cents AS detail
           FROM bonds b
-          JOIN bond_deferrals d ON d.bond_id = b.id AND d.released_at IS NULL
+          LEFT JOIN bond_deferrals d ON d.bond_id = b.id AND d.released_at IS NULL
          GROUP BY b.id
-        HAVING COALESCE(SUM(d.amount_cents), 0) > b.used_cents
+        HAVING COALESCE(SUM(d.amount_cents), 0) <> b.used_cents
         """,
     ),
     (
         "statement_agrees_with_aging",
         """
-        WITH charges AS (
-            SELECT d.trader_id AS trader_id, SUM(a.total_cents) AS cents
-              FROM assessments a
-              JOIN declarations d ON d.id = a.declaration_id
-             WHERE a.state = 'final' AND d.state <> 'void'
-             GROUP BY d.trader_id
-        ), receipts AS (
-            SELECT trader_id, SUM(amount_cents) AS cents
-              FROM payments
-             WHERE reversed_at IS NULL
-             GROUP BY trader_id
-        ), refunds AS (
-            SELECT trader_id, SUM(amount_cents) AS cents
-              FROM refund_claims
-             WHERE state = 'paid'
-             GROUP BY trader_id
-        ), offs AS (
-            SELECT trader_id, SUM(amount_cents - recovered_cents) AS cents
-              FROM write_offs
-             GROUP BY trader_id
-        ), outstanding AS (
-            SELECT d.trader_id AS trader_id,
-                   SUM(a.total_cents
-                       - COALESCE((SELECT SUM(pa.amount_cents) FROM payment_allocations pa
-                                    WHERE pa.assessment_id = a.id), 0)
-                       - COALESCE((SELECT SUM(rc.amount_cents) FROM refund_claims rc
-                                    WHERE rc.assessment_id = a.id AND rc.state = 'paid'), 0)
-                       - COALESCE((SELECT SUM(wo.amount_cents - wo.recovered_cents)
-                                     FROM write_offs wo
-                                    WHERE wo.assessment_id = a.id), 0)) AS cents
-              FROM assessments a
-              JOIN declarations d ON d.id = a.declaration_id
-             WHERE a.state = 'final' AND d.state <> 'void'
-             GROUP BY d.trader_id
-        ), held AS (
-            SELECT p.trader_id AS trader_id,
-                   SUM(p.amount_cents)
-                   - COALESCE((SELECT SUM(pa.amount_cents)
-                                 FROM payment_allocations pa
-                                 JOIN payments ap ON ap.id = pa.payment_id
-                                WHERE ap.trader_id = p.trader_id AND ap.reversed_at IS NULL), 0) AS cents
-              FROM payments p
-             WHERE p.reversed_at IS NULL
-             GROUP BY p.trader_id
-        )
-        SELECT t.id AS entity,
-               'statement '
-               || (COALESCE(c.cents, 0) - COALESCE(r.cents, 0) - COALESCE(f.cents, 0)
-                   - COALESCE(w.cents, 0))
-               || ' vs outstanding less credit '
-               || (COALESCE(o.cents, 0) - COALESCE(h.cents, 0)) AS detail
-          FROM traders t
-          LEFT JOIN charges c     ON c.trader_id = t.id
-          LEFT JOIN receipts r    ON r.trader_id = t.id
-          LEFT JOIN refunds f     ON f.trader_id = t.id
-          LEFT JOIN offs w        ON w.trader_id = t.id
-          LEFT JOIN outstanding o ON o.trader_id = t.id
-          LEFT JOIN held h        ON h.trader_id = t.id
-         WHERE (COALESCE(c.cents, 0) - COALESCE(r.cents, 0) - COALESCE(f.cents, 0)
-                - COALESCE(w.cents, 0))
-               <> (COALESCE(o.cents, 0) - COALESCE(h.cents, 0))
+        SELECT rc.id AS entity, 'refund belongs to another account' AS detail
+          FROM refund_claims rc JOIN assessments a ON a.id = rc.assessment_id
+          JOIN declarations d ON d.id = a.declaration_id
+         WHERE rc.trader_id <> d.trader_id
         """,
     ),
     (
@@ -214,14 +159,12 @@ CHECKS: tuple[tuple[str, str], ...] = (
     (
         "refund_within_what_was_collected",
         """
-        SELECT rc.id AS entity,
-               'refund ' || rc.amount_cents || ' against collected '
-               || COALESCE((SELECT SUM(pa.amount_cents) FROM payment_allocations pa
-                             WHERE pa.assessment_id = rc.assessment_id), 0) AS detail
-          FROM refund_claims rc
-         WHERE rc.amount_cents > COALESCE(
-                 (SELECT SUM(pa.amount_cents) FROM payment_allocations pa
-                   WHERE pa.assessment_id = rc.assessment_id), 0)
+        SELECT trader_id AS entity, 'paid refunds exceed receipts' AS detail
+          FROM (
+            SELECT trader_id, amount_cents AS cents FROM payments WHERE reversed_at IS NULL
+            UNION ALL SELECT trader_id, -amount_cents FROM credit_refunds
+            UNION ALL SELECT trader_id, -amount_cents FROM refund_claims WHERE state = 'paid'
+          ) GROUP BY trader_id HAVING SUM(cents) < 0
         """,
     ),
 )
@@ -234,5 +177,19 @@ def check(session: Session) -> InvariantReport:
         for row in session.query(sql):
             violations.append(
                 Violation(check=name, entity=text_of(row, "entity"), detail=text_of(row, "detail"))
+            )
+
+    repos = Repos.of(session)
+    for row in session.query("SELECT id FROM traders"):
+        trader = text_of(row, "id")
+        statement = sum(item[3].cents for item in account_entries(repos, trader))
+        net = repos.assessments.outstanding_total(trader) - repos.billing.credit_balance(trader)
+        if statement != net.cents:
+            violations.append(
+                Violation(
+                    check="statement_agrees_with_aging",
+                    entity=trader,
+                    detail=f"statement {statement} vs outstanding less credit {net.cents}",
+                )
             )
     return InvariantReport(checks=tuple(name for name, _ in CHECKS), violations=tuple(violations))

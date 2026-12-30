@@ -11,8 +11,8 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.commands.reports import reports_group
-from dutyloom.cli.common import app_of, emit_payload, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.reports import (
     actions,
     capacity,
@@ -29,7 +29,7 @@ from dutyloom.reports import (
 
 @reports_group.command("reason-index")
 @click.option("--since", "since_text", default=None, help="Only reasons dated on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Only reasons dated on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_reason_index(ctx: click.Context, since_text: str | None, until_text: str | None) -> int:
     """Every reason the ledger writes down, from all four tables, most repeated first."""
@@ -37,15 +37,15 @@ def report_reason_index(ctx: click.Context, since_text: str | None, until_text: 
     with app.read() as repos:
         report = reasons.build(
             repos,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
         )
     return emit_payload(ctx, report.to_dict(), title="reason index")
 
 
 @reports_group.command("dispute-outcomes")
 @click.option("--since", "since_text", default=None, help="Settled on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Settled on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_dispute_outcomes(ctx: click.Context, since_text: str | None, until_text: str | None) -> int:
     """How the closed arguments ended, and how long each kind took."""
@@ -53,8 +53,8 @@ def report_dispute_outcomes(ctx: click.Context, since_text: str | None, until_te
     with app.read() as repos:
         report = dispute_outcomes.build(
             repos,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
         )
     return emit_payload(ctx, report.to_dict(), title="dispute outcomes")
 

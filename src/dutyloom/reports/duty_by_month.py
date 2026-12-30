@@ -17,7 +17,6 @@ from datetime import date
 from typing import Any
 
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 from dutyloom.periods import require_trend_months
 from dutyloom.reports.month_close import MonthWindow
@@ -78,7 +77,7 @@ class DutyTrend:
 
 def _shift(window: MonthWindow, back: int) -> MonthWindow:
     index = (window.year * 12 + (window.month - 1)) - back
-    return MonthWindow(year=index // 12, month=index % 12 + 1)
+    return MonthWindow(year=index // 12, month=index % 12 + 1, tz=window.tz)
 
 
 def _month(repos: Repos, window: MonthWindow, trader_id: str | None) -> DutyMonth:
@@ -89,13 +88,14 @@ def _month(repos: Repos, window: MonthWindow, trader_id: str | None) -> DutyMont
         start=window.starts_at, end=window.ends_at, trader_id=trader_id
     )
     outstanding = Money.zero()
+    balances = repos.assessments.balances_before(window.ends_at, trader_id)
     for assessment in assessments:
-        due = balance_for(repos, assessment).outstanding
+        due = balances.get(assessment.id, Money.zero())
         outstanding = Money(outstanding.cents + due.cents)
     return DutyMonth(
         window=window,
         assessed=Money(sum(assessment.total.cents for assessment in assessments)),
-        collected=Money(sum(payment.amount.cents for payment in payments if not payment.is_reversed)),
+        collected=Money(sum(payment.amount.cents for payment in payments)),
         outstanding=outstanding,
         declarations=len(assessments),
     )

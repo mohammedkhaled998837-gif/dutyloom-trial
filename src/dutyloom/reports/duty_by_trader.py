@@ -5,9 +5,7 @@ Neither answers the question a broker asks when a client calls: what have we cha
 have you paid, and what is left. The statement answers it for one trader and this answers it
 for all of them at once, in the same shape, so the list can be sorted by what is owed.
 
-Every figure is read through the same rules the statement uses - the assessment total, the
-payments that stayed, and the balance rule - so a row here can never disagree with the
-statement behind it.
+Collection is gross receipts in the period. Outstanding uses the balance at close.
 """
 
 from __future__ import annotations
@@ -18,7 +16,6 @@ from typing import Any
 
 from dutyloom.clock import format_instant
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 
 BASIS_POINTS = 10_000
@@ -107,25 +104,24 @@ def build(
     """
     now = repos.session.clock.now()
     start = since or datetime(1970, 1, 1, tzinfo=now.tzinfo)
-    end = until or now
+    end = until or repos.session.tomorrow()
     assessments = repos.assessments.finalised_in_window(start=start, end=end, limit=None)
     payments = repos.billing.payments_in_window(start=start, end=end, limit=None)
 
     charged: dict[str, list[int]] = {}
     outstanding: dict[str, int] = {}
     counts: dict[str, int] = {}
+    balances = repos.assessments.balances_before(end)
     for assessment in assessments:
         declaration = repos.declarations.get(assessment.declaration_id)
         trader_id = declaration.trader_id
         charged.setdefault(trader_id, []).append(assessment.total.cents)
         counts[trader_id] = counts.get(trader_id, 0) + 1
-        due = balance_for(repos, assessment).outstanding
+        due = balances.get(assessment.id, Money.zero())
         outstanding[trader_id] = outstanding.get(trader_id, 0) + due.cents
 
     collected: dict[str, int] = {}
     for payment in payments:
-        if payment.is_reversed:
-            continue
         collected[payment.trader_id] = collected.get(payment.trader_id, 0) + payment.amount.cents
 
     rows = [

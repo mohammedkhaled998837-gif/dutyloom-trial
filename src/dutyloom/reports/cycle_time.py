@@ -14,7 +14,7 @@ medians are over real elapsed time and not over zeros.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 from dutyloom.clock import elapsed_days
@@ -128,6 +128,8 @@ def build(
     """
     declarations = repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=limit))
     now = repos.session.clock.now()
+    if until is not None:
+        now = min(now, until - timedelta(microseconds=1))
     tz = repos.session.timezone
     report = CycleTime(
         draft_to_lodged=Stage(name="draft_to_lodged"),
@@ -136,12 +138,13 @@ def build(
     )
     rows: list[dict[str, Any]] = []
     per_trader: dict[str, TraderCycle] = {}
-    for declaration in declarations:
+    for current in declarations:
+        declaration = repos.declarations.before(current, until)
         if declaration.void_reason is not None:
             continue
         if since is not None and declaration.created_at < since:
             continue
-        if until is not None and declaration.created_at > until:
+        if until is not None and declaration.created_at >= until:
             continue
         _measure(report, declaration, now=now, tz=tz)
         code = repos.traders.get(declaration.trader_id).code

@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from tests.conftest import CliResult
 
 
@@ -81,8 +83,9 @@ class TestTheDayItWentIn:
         assert assessment["created_at"] == "2026-03-15T10:00:00+00:00"
 
     def test_the_month_it_belongs_to_reports_the_charge(
-        self, cli: Callable[..., CliResult], seeded: dict[str, str], pinned: object
+        self, cli: Callable[..., CliResult], seeded: dict[str, str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("DUTYLOOM_NOW", "2026-03-16T10:00:00Z")
         _lodge(cli, lodged_at="2026-03-15T10:00:00Z")
         payload = cli("report", "month-close", "--month", "2026-03").payload
         assert payload is not None

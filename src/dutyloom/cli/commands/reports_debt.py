@@ -12,8 +12,8 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.commands.reports import reports_group
-from dutyloom.cli.common import app_of, emit_payload, require_limit, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.reports import (
     cover,
     deferral_aging,
@@ -60,7 +60,7 @@ def report_write_offs(
 
 @reports_group.command("punctuality")
 @click.option("--since", "since_text", default=None, help="Charges raised on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Charges raised on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_punctuality(ctx: click.Context, since_text: str | None, until_text: str | None) -> int:
     """How long each trader takes to pay a charge, slowest first."""
@@ -68,8 +68,8 @@ def report_punctuality(ctx: click.Context, since_text: str | None, until_text: s
     with app.read() as repos:
         report = punctuality.build(
             repos,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
         )
     return emit_payload(ctx, report.to_dict(), title="payment punctuality")
 
@@ -211,7 +211,7 @@ def report_deferral_aging(ctx: click.Context, limit: int) -> int:
     help="How many traders to keep.",
 )
 @click.option("--since", "since_text", default=None, help="Created on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Created on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_top_traders(
     ctx: click.Context,
@@ -228,7 +228,7 @@ def report_top_traders(
             repos,
             ranking=ranking,
             limit=limit,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
         )
     return emit_payload(ctx, report.to_dict(), title="top traders")

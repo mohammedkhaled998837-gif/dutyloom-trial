@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import date, datetime, tzinfo
 
-from dutyloom.clock import UTC, format_instant
+from dutyloom.clock import UTC, day_window, format_instant
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ids import EntityPrefix
 from dutyloom.money import Money, require_positive
@@ -39,6 +39,7 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
 
     # -- payments ---------------------------------------------------------
     def record_payment(self, draft: PaymentDraft) -> Payment:
+        self.session.require_occurred(draft.received_at)
         require_positive(draft.amount, what="payment")
         payment_id = self.session.ids.new(EntityPrefix.PAYMENT)
         self.session.execute(
@@ -92,25 +93,22 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
         end: datetime,
         trader_id: str | None = None,
         limit: int | None = None,
-        strict_end: bool = False,
+        reversals: bool = False,
     ) -> list[Payment]:
         """Every payment received between two instants, for reconciliation.
-
-        ``strict_end`` stops the window just before its end, which is what a statement's
-        opening needs: a receipt at the period's first instant belongs to the period.
 
         The window is the only bound by default: a statement adds these up, and a cap here
         would make a busy month report less money than it received (docs/lessons.md).
         """
         require_window(start, end)
-        bound = "<" if strict_end else "<="
-        sql = f"SELECT {PAYMENT_COLUMNS} FROM payments WHERE received_at >= ? AND received_at {bound} ?"
+        stamp = "reversed_at" if reversals else "received_at"
+        sql = f"SELECT {PAYMENT_COLUMNS} FROM payments WHERE {stamp} >= ? AND {stamp} < ?"
         params: list[object] = [format_instant(start), format_instant(end)]
         if trader_id is not None:
             sql += " AND trader_id = ?"
             params.append(trader_id)
         tail, tail_params = limit_tail(limit)
-        sql += f" ORDER BY received_at ASC, id ASC {tail}"
+        sql += f" ORDER BY {stamp} ASC, id ASC {tail}"
         params.extend(tail_params)
         return [Payment.from_row(row) for row in self.session.query(sql, tuple(params))]
 
@@ -130,8 +128,7 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
         could record the same export twice (docs/lessons.md). The day is resolved to the
         instants it spans in the operator's timezone, so the question is one indexed query.
         """
-        start = datetime.combine(day, time.min, tzinfo=tz).astimezone(UTC)
-        end = start + timedelta(days=1)
+        start, end = day_window(day, tz)
         sql = (
             f"SELECT {PAYMENT_COLUMNS} FROM payments "
             "WHERE trader_id = ? AND amount_cents = ? "
@@ -167,6 +164,7 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
     def reverse_payment(self, payment_id: str, *, reason: str, at: datetime) -> Payment:
         """Mark a payment as returned, keeping it on the record."""
         payment = self.get_payment(payment_id)
+        self.session.require_occurred(at)
         self.require_not_reversed(payment)
         self.session.execute(
             "UPDATE payments SET reversed_at = ?, reversal_reason = ? WHERE id = ?",
@@ -231,7 +229,11 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
                 "payment_allocation",
                 text_of(row, "id"),
                 "delete",
-                {"payment": payment_id, "assessment": text_of(row, "assessment_id")},
+                {
+                    "payment": payment_id,
+                    "assessment": text_of(row, "assessment_id"),
+                    "amount_cents": int(row["amount_cents"]),
+                },
             )
         self.session.execute("DELETE FROM payment_allocations WHERE payment_id = ?", (payment_id,))
         return len(rows)
@@ -278,7 +280,9 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
         )
         return Money(left)
 
-    def allocate(self, payment_id: str, assessment_id: str, amount: Money) -> PaymentAllocation:
+    def allocate(
+        self, payment_id: str, assessment_id: str, amount: Money, *, applied_at: datetime | None = None
+    ) -> PaymentAllocation:
         if amount.cents <= 0:
             raise DutyloomError(ErrorCode.INVALID_MONEY, "allocation must be positive")
         payment = self.get_payment(payment_id)
@@ -334,6 +338,7 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
                 "payment_id": payment_id,
                 "assessment_id": assessment_id,
                 "amount_cents": amount.cents,
+                "applied_at": format_instant(applied_at or self.session.clock.now()),
             },
         )
         found = self.session.query_one(

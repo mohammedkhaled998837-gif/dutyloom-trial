@@ -92,7 +92,7 @@ def build(
     counts = dict.fromkeys(due_by_week, 0)
     beyond = 0
 
-    for plan in repos.plans.all_open():
+    for plan in repos.plans.all_open(trader_id):
         for instalment in plan.instalments:
             owed = instalment.outstanding
             if owed.cents == 0:

@@ -22,7 +22,7 @@ from dutyloom.spec.assessments import (
 )
 from dutyloom.spec.common import int_of, text_of
 from dutyloom.spec.enums import AssessmentState
-from dutyloom.store.assessment_totals import AssessmentTotalsQueries
+from dutyloom.store.assessment_totals import ALLOCATIONS, IN_FORCE, AssessmentTotalsQueries, charge_window
 from dutyloom.store.db import Session
 from dutyloom.store.sql import limit_tail, require_window
 
@@ -57,15 +57,13 @@ class AssessmentLineDraft:
 
 
 # One definition of what an assessment still owes: the total, less what payments
-# have allocated to it, less what refunds have already paid back, less what has been
+# have allocated to it, less what has been
 # written off as uncollectible. Every reader of
 # a balance goes through this string or through the helper that wraps it.
 REMAINING_CENTS = """
     (a.total_cents
      - COALESCE((SELECT SUM(pa.amount_cents) FROM payment_allocations pa
                   WHERE pa.assessment_id = a.id), 0)
-     - COALESCE((SELECT SUM(rc.amount_cents) FROM refund_claims rc
-                  WHERE rc.assessment_id = a.id AND rc.state = 'paid'), 0)
      - COALESCE((SELECT SUM(wo.amount_cents - wo.recovered_cents) FROM write_offs wo
                   WHERE wo.assessment_id = a.id AND wo.restored_at IS NULL), 0))
 """
@@ -226,31 +224,16 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         end: datetime,
         trader_id: str | None = None,
         limit: int | None = None,
-        strict_end: bool = False,
     ) -> list[Assessment]:
-        """Final assessments created between two instants, oldest first.
-
-        ``strict_end`` stops the window just before its end instead of on it: a statement's
-        opening is everything before the period, and an assessment raised on the period's first
-        instant would otherwise be counted twice, once in the opening and once in the period.
-
-        Uncapped by default: a month's duty is a sum of these, and a page would report a
-        month that earned less than it did (docs/lessons.md).
-
-        A superseded version is excluded: the ledger's answer for a declaration is
-        its current assessment, and counting a replaced version would double the
-        duty a month reports.
-        """
+        """Charges lodged in the window that were still in force at its end."""
         require_window(start, end)
+        clauses, params = charge_window(start, end)
         sql = (
             "SELECT a.id, a.declaration_id, a.version, a.state, a.customs_value_cents, "
             "a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by, a.created_at "
             "FROM assessments a JOIN declarations d ON d.id = a.declaration_id "
-            f"WHERE a.created_at >= ? AND a.created_at {'<' if strict_end else '<='} ? "
-            "AND a.state = 'final' "
-            "AND a.superseded_by IS NULL"
+            f"WHERE {' AND '.join(clauses)}"
         )
-        params: list[object] = [format_instant(start), format_instant(end)]
         if trader_id is not None:
             sql += " AND d.trader_id = ?"
             params.append(trader_id)
@@ -321,7 +304,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         the payment's unallocated balance grows back automatically.
         """
         rows = self.session.query(
-            "SELECT id, amount_cents FROM payment_allocations "
+            "SELECT id, payment_id, amount_cents FROM payment_allocations "
             "WHERE assessment_id = ? ORDER BY created_at, id",
             (from_id,),
         )
@@ -347,7 +330,13 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             "assessment",
             to_id,
             "update",
-            {"carried_from": from_id, "carried_cents": cap_cents - remaining},
+            {
+                "carried_from": from_id,
+                "carried_cents": cap_cents - remaining,
+                "prior_allocations": [
+                    {"payment": row["payment_id"], "amount": row["amount_cents"]} for row in rows
+                ],
+            },
         )
         return remaining
 
@@ -370,7 +359,9 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             )
         return max(0, int(rows[0]["remaining"]))
 
-    def duty_by_heading_in_window(self, *, start: datetime, end: datetime) -> list[HeadingDuty]:
+    def duty_by_heading_in_window(
+        self, *, start: datetime, end: datetime, trader_id: str | None = None
+    ) -> list[HeadingDuty]:
         """What each heading was charged between two instants, the biggest charge first.
 
         The day book answers "what did the day cost the trader"; this answers "which heading cost it",
@@ -378,21 +369,22 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         current assessments count: a superseded version was replaced by the charge that stands.
         """
         require_window(start, end)
+        clauses, params = charge_window(start, end)
         rows = self.session.query(
-            """
+            f"""
             SELECT al.heading_code        AS heading,
                    SUM(al.duty_cents)     AS duty_cents,
                    COUNT(*)               AS lines,
                    COUNT(DISTINCT a.declaration_id) AS declarations
               FROM assessment_lines al
               JOIN assessments a ON a.id = al.assessment_id
-             WHERE a.created_at >= ?
-               AND a.created_at < ?
-               AND a.superseded_by IS NULL
+              JOIN declarations d ON d.id = a.declaration_id
+             WHERE {" AND ".join(clauses)}
+               AND (? IS NULL OR d.trader_id = ?)
              GROUP BY al.heading_code
              ORDER BY duty_cents DESC, heading
             """,
-            (format_instant(start), format_instant(end)),
+            (*params, trader_id, trader_id),
         )
         return [
             HeadingDuty(
@@ -411,22 +403,8 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         end: datetime,
         trader_id: str | None = None,
     ) -> list[Assessment]:
-        """Charges raised between two instants, superseded versions left out.
-
-        A superseded assessment is not a charge the desk made that day: the version that replaced it
-        is, and counting both would double the day's assessed duty.
-        """
-        require_window(start, end)
-        sql = (
-            f"SELECT {_ASSESSMENT_COLUMNS} FROM assessments "
-            "WHERE created_at >= ? AND created_at < ? AND superseded_by IS NULL"
-        )
-        params: list[object] = [format_instant(start), format_instant(end)]
-        if trader_id is not None:
-            sql += " AND declaration_id IN (SELECT id FROM declarations WHERE trader_id = ?)"
-            params.append(trader_id)
-        sql += " ORDER BY created_at ASC, id ASC"
-        return [Assessment.from_row(row) for row in self.session.query(sql, tuple(params))]
+        """The same charges used by the month close."""
+        return self.finalised_in_window(start=start, end=end, trader_id=trader_id)
 
     def allocated_total(self, assessment_id: str) -> int:
         """Cents already allocated to this assessment by payments."""
@@ -462,6 +440,42 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         )
         return [Assessment.from_row(row) for row in rows]
 
+    def balances_before(self, end: datetime, trader_id: str | None = None) -> dict[str, Money]:
+        """Open amounts at the exclusive cutoff, dated by receipt and reversal.
+
+        Reversal removes allocations. Their deletion events retain the released
+        cents, with the original creation event as fallback on older files.
+        """
+        stamp = format_instant(end)
+        rows = self.session.query(
+            f"""
+            WITH {ALLOCATIONS}, paid AS (
+                SELECT charge, SUM(amount_cents) AS cents FROM allocations GROUP BY charge
+            ), recoveries AS (
+                SELECT entity_id, SUM(json_extract(payload, '$.amount_cents')) AS cents
+                  FROM audit_events, cutoff
+                 WHERE entity = 'write_off' AND action = 'recover'
+                   AND COALESCE(json_extract(payload, '$.received_at'), at) < stop
+                 GROUP BY entity_id
+            ), abandoned AS (
+                SELECT w.assessment_id, SUM(w.amount_cents - COALESCE(r.cents, 0)) AS cents
+                  FROM write_offs w LEFT JOIN recoveries r ON r.entity_id = w.id, cutoff
+                 WHERE w.written_at < stop AND (w.restored_at IS NULL OR w.restored_at >= stop)
+                 GROUP BY w.assessment_id
+            )
+            SELECT a.id, a.total_cents, COALESCE(p.cents, 0) + COALESCE(w.cents, 0) AS settled
+              FROM assessments a JOIN declarations d ON d.id = a.declaration_id
+              LEFT JOIN paid p ON p.charge = a.id
+              LEFT JOIN abandoned w ON w.assessment_id = a.id, cutoff
+             WHERE {IN_FORCE} AND a.created_at < stop
+               AND (? IS NULL OR d.trader_id = ?)
+            """,
+            (stamp, stamp, stamp, trader_id, trader_id),
+        )
+        return {
+            text_of(row, "id"): Money(max(0, int(row["total_cents"]) - int(row["settled"]))) for row in rows
+        }
+
     def outstanding_total(self, trader_id: str | None = None) -> Money:
         """What one trader owes in total, by the same rule the ageing report uses.
 
@@ -476,7 +490,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             params.append(trader_id)
         cents = self.session.count(
             f"""
-            SELECT COALESCE(SUM({REMAINING_CENTS}), 0)
+            SELECT COALESCE(SUM(MAX(0, {REMAINING_CENTS})), 0)
               FROM assessments a
               JOIN declarations d ON d.id = a.declaration_id
              WHERE a.state = 'final'
@@ -521,10 +535,8 @@ class AssessmentsRepo(AssessmentTotalsQueries):
     def outstanding(self, trader_id: str | None = None) -> list[Assessment]:
         """Final assessments with money still owed, oldest first.
 
-        An assessment on a voided declaration owes nothing, and neither does one
-        whose refunds have already given the money back: both are excluded here
-        rather than in each report, so no two reports can disagree about what is
-        outstanding.
+        Exclude voids and charges covered by allocations and active write-offs.
+        Paid refunds belong to the cash account and cannot reduce duty again.
         """
         params: list[object] = []
         clause = ""

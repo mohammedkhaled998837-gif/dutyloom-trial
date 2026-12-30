@@ -15,7 +15,7 @@ missing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, tzinfo
 
 from dutyloom.clock import UTC, day_of, elapsed_days, format_instant
@@ -338,11 +338,26 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
             checks=tuple(Check(name=name, ok=ok, detail=detail) for name, ok, detail in checks),
         )
 
-    def preview(self, declaration_id: str) -> Quote:
+    def _priced_at(self, declaration: Declaration, at: datetime) -> tuple[Declaration, str | None]:
+        """Value the draft at the paperwork instant, without changing it during a preview."""
+        self.repos.session.require_occurred(at)
+        rate = self.repos.fx.effective(declaration.currency, at)
+        if rate.rate_micro == declaration.fx_rate_micro:
+            return declaration, None
+        old = declaration.to_dict()["fx_rate"]
+        new = rate.to_dict()["rate"]
+        notice = f"{declaration.currency} rate changed from draft {old} to lodgement {new}"
+        return replace(declaration, fx_rate_micro=rate.rate_micro), notice
+
+    def preview(self, declaration_id: str, *, at: datetime | None = None) -> Quote:
         """What this declaration would be charged if it were lodged now."""
         declaration = self.require_editable(declaration_id)
         lines = self.repos.declarations.lines(declaration.id)
-        return AssessmentBuilder(self.repos, as_of=self.as_of).quote(declaration, lines)
+        declaration, notice = self._priced_at(declaration, at or self.repos.session.clock.now())
+        quote = AssessmentBuilder(self.repos, as_of=self.as_of).quote(declaration, lines)
+        if notice:
+            quote.notices.append(notice)
+        return quote
 
     def split(
         self, declaration_id: str, *, number: str, line_ids: list[str]
@@ -402,15 +417,12 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
         """
         declaration = self.repos.declarations.get(declaration_id)
         self._require_transition(declaration, DeclarationState.LODGED)
-        lines = self.repos.declarations.lines(declaration.id)
-        self._guard_lodgement(declaration, lines)
-        # The paperwork's own day, not the desk's: a March lodgement typed up in December has to
-        # read March's quota and March's preference program, or the goods are charged at the full
-        # rate and March's room is left unused (defect 17).
         when = at or self.repos.session.clock.now()
-        builder = AssessmentBuilder(
-            self.repos, as_of=day_of(when, self.repos.session.timezone) if at else self.as_of
-        )
+        declaration, notice = self._priced_at(declaration, when)
+        effective_day = day_of(when, self.repos.session.timezone) if at else self.as_of
+        lines = self.repos.declarations.lines(declaration.id)
+        DeclarationService(self.repos, as_of=effective_day)._guard_lodgement(declaration, lines)
+        builder = AssessmentBuilder(self.repos, as_of=effective_day)
         build = builder.build(
             declaration,
             lines,
@@ -418,6 +430,15 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
             consume_quotas=True,
             at=when,
         )
+        if notice:
+            self.repos.declarations.update_costs(
+                declaration.id,
+                freight_cents=declaration.freight.cents,
+                insurance_cents=declaration.insurance.cents,
+                other_costs_cents=declaration.other_costs.cents,
+                fx_rate_micro=declaration.fx_rate_micro,
+            )
+            build.notices.append(notice)
         lodged = self.repos.declarations.update_state(
             declaration.id,
             DeclarationState.LODGED,
@@ -538,6 +559,7 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
     def release(self, declaration_id: str) -> Declaration:
         declaration = self.repos.declarations.get(declaration_id)
         self._require_transition(declaration, DeclarationState.RELEASED)
+        self.repos.billing.release_deferrals(declaration.id)
         released = self.repos.declarations.update_state(
             declaration.id,
             DeclarationState.RELEASED,

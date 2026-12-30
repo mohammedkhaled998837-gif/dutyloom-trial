@@ -102,7 +102,14 @@ def charge_for(repos: Repos, declaration: Declaration) -> Money:
     return versions[-1].total
 
 
-def build(repos: Repos, *, trader_id: str | None = None, limit: int | None = None) -> VoidReport:
+def build(
+    repos: Repos,
+    *,
+    trader_id: str | None = None,
+    limit: int | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> VoidReport:
     """Every voided declaration, biggest charge first.
 
     The reasons are grouped across the whole book before ``limit`` trims the individual
@@ -119,6 +126,10 @@ def build(repos: Repos, *, trader_id: str | None = None, limit: int | None = Non
     totals: dict[str, list[int]] = {}
     labels: dict[str, str] = {}
     for declaration in declarations:
+        if since is not None and declaration.updated_at < since:
+            continue
+        if until is not None and declaration.updated_at >= until:
+            continue
         reason = reason_of(declaration)
         key = fold_reason(declaration.void_reason)
         labels.setdefault(key, UNSTATED if key == FOLD_UNSTATED else " ".join(reason.split()))

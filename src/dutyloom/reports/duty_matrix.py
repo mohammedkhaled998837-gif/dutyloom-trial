@@ -91,7 +91,7 @@ def windows_ending(at: MonthWindow, months: int) -> list[MonthWindow]:
     windows: list[MonthWindow] = []
     year, month = at.year, at.month
     for _ in range(max(1, months)):
-        windows.append(MonthWindow(year, month))
+        windows.append(MonthWindow(year, month, tz=at.tz))
         month -= 1
         if month == 0:
             month = 12
@@ -113,7 +113,7 @@ def build(
     the same ledger rule the single-month reports use.
     """
     now = repos.session.clock.now()
-    end = at or MonthWindow(now.year, now.month)
+    end = at or MonthWindow(repos.today().year, repos.today().month, tz=repos.session.timezone)
     windows = windows_ending(end, months)
     totals: dict[str, list[int]] = {}
     descriptions: dict[str, str] = {}

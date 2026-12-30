@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from dutyloom.clock import format_instant
 from dutyloom.errors import DutyloomError, ErrorCode
@@ -78,6 +79,19 @@ class DrawbackRepo:
         if row is None:
             raise DutyloomError(ErrorCode.NOT_FOUND, "drawback claim not found", details={"id": claim_id})
         return DrawbackClaim.from_row(row)
+
+    def state_before(self, claim: DrawbackClaim, end: datetime) -> DrawbackState | None:
+        """A later approval, payout or withdrawal cannot change a previous close."""
+        if claim.created_at >= end:
+            return None
+        if claim.updated_at < end:
+            return claim.state
+        first = self.session.scalar(
+            "SELECT json_extract(payload,'$.from') FROM audit_events WHERE entity='drawback_claim' "
+            "AND action='transition' AND entity_id=? AND at >= ? ORDER BY at,rowid LIMIT 1",
+            (claim.id, format_instant(end)),
+        )
+        return DrawbackState(first) if first else claim.state
 
     def for_assessment(self, assessment_id: str) -> list[DrawbackClaim]:
         rows = self.session.query(

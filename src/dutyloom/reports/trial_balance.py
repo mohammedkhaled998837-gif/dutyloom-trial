@@ -14,14 +14,13 @@ reconciliation rather than another total.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
+from dutyloom.domain.trader_statement import account_entries
 from dutyloom.money import Money
 from dutyloom.reports.month_close import MonthWindow
-from dutyloom.spec.enums import AssessmentState, DeclarationState, RefundState
 from dutyloom.store.traders_repo import TraderFilter
 
 
@@ -70,12 +69,6 @@ class TrialBalance:
         }
 
 
-def _in_window(moment: datetime, since: datetime | None, until: datetime | None) -> bool:
-    if since is not None and moment < since:
-        return False
-    return not (until is not None and moment > until)
-
-
 def _movement(kind: str, amounts: list[Money]) -> Movement:
     total = Money.zero()
     for amount in amounts:
@@ -83,95 +76,34 @@ def _movement(kind: str, amounts: list[Money]) -> Movement:
     return Movement(kind=kind, count=len(amounts), total=total)
 
 
-def _charges(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for assessment in repos.assessments.versions_for_trader(trader.id):
-            declaration = repos.declarations.get(assessment.declaration_id)
-            if assessment.state is not AssessmentState.FINAL:
-                continue
-            if declaration.state is DeclarationState.VOID:
-                continue
-            if _in_window(assessment.created_at, since, until):
-                amounts.append(assessment.total)
-    return amounts
-
-
-def _receipts(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for payment in repos.billing.payments(trader.id, limit=None):
-            if payment.is_reversed:
-                continue
-            if _in_window(payment.received_at, since, until):
-                amounts.append(payment.amount)
-    return amounts
-
-
-def _reversals(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for payment in repos.billing.payments(trader.id, limit=None):
-            if payment.reversed_at is not None and _in_window(payment.reversed_at, since, until):
-                amounts.append(payment.amount)
-    return amounts
-
-
-def _refunds(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for claim in repos.refunds.for_trader(trader.id):
-            paid_at = claim.paid_at
-            if claim.state is RefundState.PAID and paid_at is not None and _in_window(paid_at, since, until):
-                amounts.append(claim.amount)
-    return amounts
-
-
-def _abandoned(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for written in repos.write_offs.for_trader(trader.id):
-            if _in_window(written.written_at, since, until):
-                amounts.append(written.unrecovered)
-    return amounts
-
-
-def _credit_refunds(repos: Repos, since: datetime | None, until: datetime | None) -> list[Money]:
-    amounts: list[Money] = []
-    for trader in repos.traders.all(TraderFilter(limit=None)):
-        for refund in repos.credit_refunds.for_trader(trader.id):
-            if _in_window(refund.paid_at, since, until):
-                amounts.append(refund.amount)
-    return amounts
-
-
 def build(repos: Repos, *, since: datetime | None = None, until: datetime | None = None) -> TrialBalance:
-    """Every movement in the window, and the position at the end of it."""
-    outstanding = Money.zero()
-    written_off = Money.zero()
+    """The same dated entries as the statements, with a position as of the cutoff."""
+    stop = until or datetime.max.replace(tzinfo=timezone.utc)
+    balances = repos.assessments.balances_before(stop)
+    outstanding = Money(sum(due.cents for due in balances.values()))
+    movements: dict[str, list[Money]] = {
+        kind: [] for kind in ("charge", "receipt", "reversal", "refund", "write_off", "credit_refund")
+    }
+    abandoned = 0
     credit = Money.zero()
     for trader in repos.traders.all(TraderFilter(limit=None)):
-        for assessment in repos.assessments.outstanding(trader.id):
-            due = balance_for(repos, assessment).outstanding
-            outstanding = Money(outstanding.cents + due.cents)
-        for assessment in repos.assessments.written_off(trader.id):
-            written_off = Money(written_off.cents + repos.write_offs.unrecovered_for(assessment.id))
-        credit = Money(credit.cents + repos.billing.credit_balance(trader.id).cents)
+        credit += repos.billing.credit_balance(trader.id, until=until)
+        for at, kind, _, amount in account_entries(repos, trader.id, until=stop):
+            if kind in ("write_off", "restore", "recovery"):
+                abandoned -= amount.cents
+            if since is None or at >= since:
+                movements.setdefault(kind, []).append(amount if kind == "amendment" else abs(amount))
 
     return TrialBalance(
         since=since,
         until=until,
-        movements=(
-            _movement("charges", _charges(repos, since, until)),
-            _movement("receipts", _receipts(repos, since, until)),
-            _movement("reversals", _reversals(repos, since, until)),
-            _movement("refunds", _refunds(repos, since, until)),
-            _movement("write_offs", _abandoned(repos, since, until)),
-            _movement("credit_refunds", _credit_refunds(repos, since, until)),
+        movements=tuple(
+            _movement("recoveries" if kind == "recovery" else kind + "s", amounts)
+            for kind, amounts in movements.items()
         ),
         outstanding=outstanding,
         credit=credit,
-        written_off=written_off,
+        written_off=Money(abandoned),
     )
 
 

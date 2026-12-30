@@ -151,14 +151,18 @@ moved into `clock`.
 What a declaration still owes is defined once, in `dutyloom/ledger/balances.py` and
 in the `REMAINING_CENTS` SQL beside the assessments repository:
 
-    outstanding = assessment total - allocations - refunds already paid
+    outstanding = max(0, assessment total - allocations - unrecovered active write-offs)
 
-A voided declaration owes nothing, whatever the arithmetic says; a reversed payment
-allocated nothing, because its allocations are removed when it is reversed; and a
-balance is never negative, because an overpayment is a refund claim rather than a
-credit. Every report that shows a balance - aging, statement, month close, cash,
-forecast, shipment cost - reads that one rule, so two reports cannot disagree about
-the same declaration.
+A voided charge owes zero. Reversing a receipt removes its allocations. A refund uses
+credit already left on the account, so it does not settle duty a second time.
+
+`PaymentQueries.unapplied_all` works from each unreversed receipt less its allocations.
+New payouts record cents per receipt in the payout audit event. A later entry cannot
+move that money onto another receipt. For old unlinked payouts it uses free receipts in
+receipt order, breaking ties by insertion order. The statement includes the original
+receipt and the money paid out, each on its own date. The credit list shows cash still
+held. Allocation and new payouts also reserve open, submitted and approved claims.
+An approved re-export award funds its own payout when paid.
 
 ### The two readers have to count the same rows
 
@@ -169,7 +173,7 @@ ones still standing, so `declaration restore` put a debt back on the record and 
 went on treating it as abandoned.
 
 The rule for keeping them together is that both read the same columns with the same conditions. A
-write-off counts while `restored_at` is null; a refund counts while its claim is `paid`; a reversed
+write-off counts while `restored_at` is null; a paid refund reduces free credit. A reversed
 payment counts for nothing because its allocations are gone. `tests/test_remaining_cents_parity.py`
 walks a payment, a write-off, a restore and a recovery through both readers, and
 `tests/test_duty_rows_parity.py` checks that the rows `trader duty` lists add up to the total it

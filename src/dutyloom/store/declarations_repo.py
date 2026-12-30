@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
-from dutyloom.clock import format_instant
+from dutyloom.clock import format_instant, parse_instant
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ids import EntityPrefix
 from dutyloom.spec.common import text_of
@@ -124,6 +124,38 @@ class DeclarationsRepo(DeclarationLinesBook):
                 details={"number": number},
             )
         return declaration
+
+    def before(self, declaration: Declaration, until: datetime | None) -> Declaration:
+        """Read state and milestone dates without a later release, amendment or void.
+
+        The transition records the state just before a change. Row order breaks
+        ties between actions by different processes within the same second.
+        """
+        if until is None or declaration.updated_at < until:
+            return declaration
+        stop = format_instant(until)
+        row = self.session.query_one(
+            "SELECT json_extract(payload,'$.from') AS state FROM audit_events "
+            "WHERE entity='declaration' AND entity_id=? AND action='transition' "
+            "AND at >= ? ORDER BY at, rowid LIMIT 1",
+            (declaration.id, stop),
+        )
+        state = DeclarationState(row["state"]) if row and row["state"] else declaration.state
+        lodged = declaration.lodged_at
+        if lodged is not None and lodged >= until:
+            previous = self.session.scalar(
+                "SELECT MAX(created_at) FROM assessments WHERE declaration_id=? AND created_at < ?",
+                (declaration.id, stop),
+            )
+            lodged = parse_instant(previous) if previous else None
+        released = declaration.released_at
+        return replace(
+            declaration,
+            state=state,
+            lodged_at=lodged,
+            released_at=released if released is not None and released < until else None,
+            void_reason=declaration.void_reason if state is DeclarationState.VOID else None,
+        )
 
     def lodged_in_window(
         self,

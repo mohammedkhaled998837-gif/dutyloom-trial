@@ -110,7 +110,7 @@ class WriteOffsRepo:
                 },
             )
 
-    def recover(self, write_off_id: str, amount: Money) -> WriteOff:
+    def recover(self, write_off_id: str, amount: Money, *, received_at: datetime | None = None) -> WriteOff:
         """Mark part of an abandoned balance as collected after all.
 
         The debt came back. Recording it as a recovery rather than as a plain
@@ -118,6 +118,8 @@ class WriteOffsRepo:
         written-off amount and what arrived would otherwise both reduce a charge
         that was only ever owed once.
         """
+        if received_at is not None:
+            self.session.require_occurred(received_at)
         written = self.get(write_off_id)
         self.require_recovery(written, amount)
         self.session.execute(
@@ -128,7 +130,11 @@ class WriteOffsRepo:
             "write_off",
             write_off_id,
             "recover",
-            {"amount_cents": amount.cents, "unrecovered_cents": written.unrecovered.cents - amount.cents},
+            {
+                "amount_cents": amount.cents,
+                "unrecovered_cents": written.unrecovered.cents - amount.cents,
+                "received_at": format_instant(received_at or self.session.clock.now()),
+            },
         )
         return self.get(write_off_id)
 
@@ -186,19 +192,19 @@ class WriteOffsRepo:
             (assessment_id,),
         )
 
-    def for_trader(self, trader_id: str) -> list[WriteOff]:
+    def for_trader(self, trader_id: str, *, include_restored: bool = False) -> list[WriteOff]:
         rows = self.session.query(
-            f"SELECT {_COLUMNS} FROM write_offs WHERE trader_id = ? AND restored_at IS NULL"
+            f"SELECT {_COLUMNS} FROM write_offs WHERE trader_id = ? AND (? OR restored_at IS NULL)"
             " ORDER BY written_at",
-            (trader_id,),
+            (trader_id, include_restored),
         )
         return [WriteOff.from_row(row) for row in rows]
 
-    def in_window(self, *, start: datetime, end: datetime) -> list[WriteOff]:
+    def in_window(self, *, start: datetime, end: datetime, trader_id: str | None = None) -> list[WriteOff]:
         require_window(start, end)
         rows = self.session.query(
             f"SELECT {_COLUMNS} FROM write_offs "
-            "WHERE written_at >= ? AND written_at <= ? ORDER BY written_at",
-            (format_instant(start), format_instant(end)),
+            "WHERE written_at >= ? AND written_at < ? AND (? IS NULL OR trader_id = ?) ORDER BY written_at",
+            (format_instant(start), format_instant(end), trader_id, trader_id),
         )
         return [WriteOff.from_row(row) for row in rows]

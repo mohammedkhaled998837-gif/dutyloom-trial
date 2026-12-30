@@ -13,6 +13,8 @@ from pathlib import Path
 
 from dutyloom.domain.context import Repos
 from dutyloom.io.csv_io import write_rows
+from dutyloom.money import Money
+from dutyloom.quantity import Quantity
 from dutyloom.reports import certificate_register, inspections
 from dutyloom.spec.common import int_of, optional_text_of, text_of
 from dutyloom.store.declarations_repo import DeclarationFilter
@@ -24,6 +26,10 @@ DECLARATION_COLUMNS = (
     "shipment_reference",
     "currency",
     "fx_rate",
+    "freight",
+    "insurance",
+    "other_costs",
+    "notes",
     "lodged_at",
     "released_at",
     "customs_value_usd",
@@ -40,6 +46,10 @@ LINE_COLUMNS = (
     "description",
     "quantity",
     "origin",
+    "unit_price",
+    "program",
+    "certificate",
+    "licence",
     "customs_value_usd",
     "duty",
     "tax",
@@ -47,8 +57,19 @@ LINE_COLUMNS = (
     "rate",
     "note",
 )
-PAYMENT_COLUMNS = ("id", "trader_code", "amount", "method", "reference", "received_at", "allocated")
-DOCUMENT_COLUMNS = ("kind", "reference", "declaration", "trader_code", "issued_on", "filed_at")
+PAYMENT_COLUMNS = (
+    "id",
+    "trader_code",
+    "amount",
+    "method",
+    "reference",
+    "received_at",
+    "allocated",
+    "notes",
+    "reversed_at",
+    "reversal_reason",
+)
+DOCUMENT_COLUMNS = ("kind", "reference", "declaration", "trader_code", "issued_on", "filed_at", "notes")
 DISPUTE_COLUMNS = (
     "id",
     "declaration",
@@ -88,6 +109,10 @@ def export_declarations(repos: Repos, path: Path, *, limit: int = 1000, force: b
                 "trader_code": trader.code,
                 "shipment_reference": shipment.reference,
                 "currency": declaration.currency,
+                "freight": declaration.freight.format(),
+                "insurance": declaration.insurance.format(),
+                "other_costs": declaration.other_costs.format(),
+                "notes": declaration.notes or "",
                 "fx_rate": f"{declaration.fx_rate_micro / 1_000_000:.6f}",
                 "lodged_at": declaration.lodged_at.isoformat() if declaration.lodged_at else "",
                 "released_at": declaration.released_at.isoformat() if declaration.released_at else "",
@@ -110,6 +135,10 @@ def export_lines(repos: Repos, path: Path, *, limit: int = 5000, force: bool = F
         SELECT d.number               AS declaration,
                COALESCE(dl.line_no, 0) AS line_no,
                al.heading_code        AS heading,
+               dl.unit_price_cents    AS unit_price_cents,
+               pr.code                AS program,
+               dl.certificate_ref     AS certificate,
+               dl.licence_ref         AS licence,
                al.description         AS description,
                al.quantity_milli      AS quantity_milli,
                COALESCE(dl.origin_country, '') AS origin,
@@ -123,6 +152,7 @@ def export_lines(repos: Repos, path: Path, *, limit: int = 5000, force: bool = F
           JOIN assessments a        ON a.id = al.assessment_id AND a.state = 'final'
           JOIN declarations d       ON d.id = a.declaration_id
           LEFT JOIN declaration_lines dl ON dl.id = al.declaration_line_id
+          LEFT JOIN preference_programs pr ON pr.id = dl.preference_program_id
          ORDER BY d.number, dl.line_no
          LIMIT ?
         """,
@@ -134,7 +164,11 @@ def export_lines(repos: Repos, path: Path, *, limit: int = 5000, force: bool = F
             "line_no": int(row["line_no"]),
             "heading": text_of(row, "heading"),
             "description": text_of(row, "description"),
-            "quantity": f"{int(row['quantity_milli']) / 1000:.3f}".rstrip("0").rstrip("."),
+            "quantity": str(Quantity(int_of(row, "quantity_milli")).to_decimal()),
+            "unit_price": Money(int_of(row, "unit_price_cents")).format(),
+            "program": optional_text_of(row, "program") or "",
+            "certificate": optional_text_of(row, "certificate") or "",
+            "licence": optional_text_of(row, "licence") or "",
             "origin": text_of(row, "origin"),
             "customs_value_usd": f"{int(row['value_cents']) / 100:.2f}",
             "duty": f"{int(row['duty_cents']) / 100:.2f}",
@@ -158,7 +192,7 @@ def export_payments(repos: Repos, path: Path, *, limit: int = 1000, force: bool 
                p.amount_cents  AS amount_cents,
                p.method        AS method,
                p.reference     AS reference,
-               p.received_at   AS received_at,
+               p.received_at   AS received_at, p.notes, p.reversed_at, p.reversal_reason,
                COALESCE((SELECT SUM(pa.amount_cents) FROM payment_allocations pa
                           WHERE pa.payment_id = p.id), 0) AS allocated_cents
           FROM payments p
@@ -172,11 +206,14 @@ def export_payments(repos: Repos, path: Path, *, limit: int = 1000, force: bool 
         {
             "id": text_of(row, "id"),
             "trader_code": text_of(row, "trader_code"),
-            "amount": f"{int(row['amount_cents']) / 100:.2f}",
+            "amount": str(Money(int_of(row, "amount_cents")).to_decimal()),
+            "notes": optional_text_of(row, "notes") or "",
+            "reversed_at": optional_text_of(row, "reversed_at") or "",
+            "reversal_reason": optional_text_of(row, "reversal_reason") or "",
             "method": text_of(row, "method"),
             "reference": optional_text_of(row, "reference") or "",
             "received_at": text_of(row, "received_at"),
-            "allocated": f"{int(row['allocated_cents']) / 100:.2f}",
+            "allocated": str(Money(int_of(row, "allocated_cents")).to_decimal()),
         }
         for row in rows
     ]
@@ -199,7 +236,7 @@ def export_documents(repos: Repos, path: Path, *, limit: int = 5000, force: bool
                d.number        AS declaration,
                t.code          AS trader_code,
                doc.issued_on   AS issued_on,
-               doc.created_at  AS filed_at
+               doc.created_at  AS filed_at, doc.notes
           FROM declaration_documents doc
           JOIN declarations d ON d.id = doc.declaration_id
           JOIN traders t ON t.id = d.trader_id
@@ -216,6 +253,7 @@ def export_documents(repos: Repos, path: Path, *, limit: int = 5000, force: bool
             "trader_code": text_of(row, "trader_code"),
             "issued_on": optional_text_of(row, "issued_on") or "",
             "filed_at": text_of(row, "filed_at"),
+            "notes": optional_text_of(row, "notes") or "",
         }
         for row in rows
     ]

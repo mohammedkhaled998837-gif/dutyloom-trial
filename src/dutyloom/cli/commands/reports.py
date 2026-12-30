@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.errors import ExitCode
 from dutyloom.money import Money
 from dutyloom.reports import (
@@ -83,7 +83,7 @@ def report_aging_by_trader(ctx: click.Context, trader_code: str | None) -> int:
 @reports_group.command("statement")
 @click.option("--trader", "trader_code", required=True)
 @click.option("--since", default=None, help="ISO-8601 instant; earlier movements become the opening balance.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_statement(ctx: click.Context, trader_code: str, since: str | None, until: str | None) -> int:
     """A trader's charges and receipts with a running balance."""
@@ -93,8 +93,8 @@ def report_statement(ctx: click.Context, trader_code: str, since: str | None, un
         statement = statement_report.build(
             repos,
             trader.id,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
         )
     return emit_payload(ctx, statement.to_dict(), title="statement of account")
 

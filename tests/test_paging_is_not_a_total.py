@@ -47,7 +47,7 @@ def three_payments(seeded: dict[str, str], repos: Repos) -> list[str]:
                 trader_id=trader.id,
                 amount=Money(100),
                 method=PaymentMethod.TRANSFER,
-                received_at=datetime.now(tz=UTC),
+                received_at=repos.session.clock.now(),
                 reference=f"REF-{index}",
             )
         )
@@ -90,7 +90,7 @@ class TestPaymentListing:
                     trader_id=trader.id,
                     amount=Money(100),
                     method=PaymentMethod.TRANSFER,
-                    received_at=datetime.now(tz=UTC),
+                    received_at=repos.session.clock.now(),
                     reference=f"BULK-{index}",
                 )
             )

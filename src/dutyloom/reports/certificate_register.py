@@ -17,9 +17,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import FIRST_INSTANT
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
-from dutyloom.store.declarations_repo import DeclarationFilter
 
 __all__ = ["Certificate", "CertificateRegister", "build"]
 
@@ -104,16 +104,11 @@ def build(
     """Read every lodged declaration in the window and gather its preference claims."""
     register = CertificateRegister()
     seen: dict[tuple[str, str], Certificate] = {}
-    for declaration in repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=limit)):
-        if declaration.lodged_at is None or declaration.void_reason is not None:
-            continue
-        if since is not None and declaration.lodged_at < since:
-            continue
-        if until is not None and declaration.lodged_at > until:
-            continue
-        assessment = repos.assessments.current_for_declaration(declaration.id)
-        if assessment is None:
-            continue
+    versions = repos.assessments.finalised_in_window(
+        start=since or FIRST_INSTANT, end=until or repos.session.tomorrow(), trader_id=trader_id, limit=limit
+    )
+    for assessment in versions:
+        declaration = repos.declarations.get(assessment.declaration_id)
         trader = repos.traders.get(declaration.trader_id).code
         lines = {line.id: line for line in repos.declarations.lines(declaration.id)}
         for assessed in repos.assessments.lines(assessment.id):

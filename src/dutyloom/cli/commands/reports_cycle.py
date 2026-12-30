@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.domain.validation import require_code
 from dutyloom.reports import cycle_time
 
@@ -19,7 +19,7 @@ def register_report_cycle(group: click.Group) -> None:
 
     @group.command("cycle-time")
     @click.option("--since", "since_text", default=None, help="Created on or after this instant.")
-    @click.option("--until", "until_text", default=None, help="Created on or before this instant.")
+    @click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
     @click.option("--trader", "trader_code", default=None)
     @click.option("--slowest", type=int, default=10, show_default=True, help="How many files to name.")
     @click.option("--by-trader", is_flag=True, help="Fold the waits per trader instead.")
@@ -43,8 +43,8 @@ def register_report_cycle(group: click.Group) -> None:
             # cap:ok cycle_time.build reads every declaration; `slowest` is the only cut
             report = cycle_time.build(
                 repos,
-                since=parse_instant(since_text) if since_text else None,
-                until=parse_instant(until_text) if until_text else None,
+                since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+                until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
                 trader_id=trader_id,
                 slowest=slowest,
             )

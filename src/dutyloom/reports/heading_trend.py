@@ -97,7 +97,7 @@ class HeadingTrendReport:
 def shift(window: MonthWindow, back: int) -> MonthWindow:
     """The month ``back`` months before ``window``, crossing years without arithmetic slips."""
     index = (window.year * 12 + (window.month - 1)) - back
-    return MonthWindow(year=index // 12, month=index % 12 + 1)
+    return MonthWindow(year=index // 12, month=index % 12 + 1, tz=window.tz)
 
 
 def build(

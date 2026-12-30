@@ -11,7 +11,7 @@ from pathlib import Path
 import click
 
 from dutyloom.cli.common import app_of, emit_payload, require_limit
-from dutyloom.clock import parse_instant
+from dutyloom.clock import parse_bound
 from dutyloom.io.export import (
     export_certificates,
     export_disputes,
@@ -63,7 +63,7 @@ def register_data_exports(group: click.Group) -> None:
             result = export_certificates(
                 repos,
                 path,
-                since=parse_instant(since_text) if since_text else None,
+                since=parse_bound(since_text, repos.session.timezone) if since_text else None,
                 limit=limit,
                 force=force,
             )
@@ -85,7 +85,7 @@ def register_data_exports(group: click.Group) -> None:
             result = export_inspections(
                 repos,
                 path,
-                since=parse_instant(since_text) if since_text else None,
+                since=parse_bound(since_text, repos.session.timezone) if since_text else None,
                 limit=limit,
                 force=force,
             )

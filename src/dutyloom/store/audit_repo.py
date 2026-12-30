@@ -7,10 +7,10 @@ can never create an event.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
-from dutyloom.clock import format_instant
+from dutyloom.clock import format_instant, parse_instant
 from dutyloom.spec.audit import AuditEvent
 from dutyloom.store.db import Session
 from dutyloom.store.sql import limit_tail
@@ -58,7 +58,7 @@ class AuditRepo:
             clauses.append("at >= ?")
             params.append(format_instant(spec.since))
         if spec.until is not None:
-            clauses.append("at <= ?")
+            clauses.append("at < ?")
             params.append(format_instant(spec.until))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         tail, tail_params = limit_tail(spec.limit, spec.offset)
@@ -70,6 +70,16 @@ class AuditRepo:
 
     def for_entity(self, entity: str, entity_id: str) -> list[AuditEvent]:
         return self.all(AuditFilter(entity=entity, entity_id=entity_id, limit=None))
+
+    def recoveries(self, since: datetime | None = None, until: datetime | None = None) -> list[AuditEvent]:
+        """Use the bank date where recorded, falling back to the original audit instant."""
+        result = []
+        for event in self.all(AuditFilter(entity="write_off", action="recover", limit=None)):
+            stamp = event.payload.get("received_at")
+            at = parse_instant(stamp) if stamp else event.at
+            if (since is None or since <= at) and (until is None or at < until):
+                result.append(replace(event, at=at))
+        return result
 
     def count(self) -> int:
         return self.session.count("SELECT COUNT(*) FROM audit_events")

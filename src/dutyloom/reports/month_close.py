@@ -6,8 +6,8 @@ Each answer comes from a different table, so this report reads them together and
 states the date range it used, because a month-end figure without its window is
 not a figure anybody can check.
 
-Reversed payments are counted separately and never as collection: the money
-arrived and left again, and a month that counts it twice is a month that lies.
+Each receipt counts once on its bank date. Its reversal, if any, is a separate
+outgoing movement on the date the payment went back.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from typing import Any
 from dutyloom.clock import UTC, format_instant
 from dutyloom.domain.context import Repos
 from dutyloom.errors import DutyloomError, ErrorCode
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 
 
@@ -141,15 +140,14 @@ def build(repos: Repos, window: MonthWindow, *, trader_id: str | None = None) ->
     payments = repos.billing.payments_in_window(
         start=window.starts_at, end=window.ends_at, trader_id=trader_id
     )
-    collected = [p.amount for p in payments if not p.is_reversed]
-    reversed_amounts = [p.amount for p in payments if p.is_reversed]
-    outstanding: list[Money] = []
-    for assessment in repos.assessments.outstanding(trader_id):
-        if assessment.created_at < window.ends_at:
-            balance = balance_for(repos, assessment).outstanding
-            if balance.cents > 0:
-                outstanding.append(balance)
-    refunds = repos.refunds.paid_in_window(start=window.starts_at, end=window.ends_at)
+    returns = repos.billing.payments_in_window(
+        start=window.starts_at, end=window.ends_at, trader_id=trader_id, reversals=True
+    )
+    collected = [p.amount for p in payments]
+    reversed_amounts = [p.amount for p in returns]
+    balances = repos.assessments.balances_before(window.ends_at, trader_id)
+    outstanding = [amount for amount in balances.values() if amount.cents > 0]
+    refunds = repos.refunds.paid_in_window(start=window.starts_at, end=window.ends_at, trader_id=trader_id)
     # Imported here, not at the top: the abandonment report reads MonthWindow from
     # this module, and one of the two has to import the other late.
     from dutyloom.reports import write_offs  # noqa: PLC0415

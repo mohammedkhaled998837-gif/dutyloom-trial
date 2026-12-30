@@ -42,6 +42,7 @@ class WriteOffService:
         the write-off shrinks by the same amount, so the charge is never reduced
         twice: once as abandoned and once as collected.
         """
+        self.repos.session.require_occurred(received_at)
         assessment = self.repos.assessments.get(assessment_id)
         declaration = self.repos.declarations.get(assessment.declaration_id)
         written = self.repos.write_offs.for_assessment(assessment.id)
@@ -59,7 +60,7 @@ class WriteOffService:
                 break
             take = min(remaining, row.unrecovered.cents)
             if take:
-                self.repos.write_offs.recover(row.id, Money(take))
+                self.repos.write_offs.recover(row.id, Money(take), received_at=received_at)
                 remaining -= take
         PaymentService(self.repos).record(
             trader_id=declaration.trader_id,

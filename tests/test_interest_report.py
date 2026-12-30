@@ -6,6 +6,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+import pytest
+
 from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.rates import Rate
@@ -50,6 +52,7 @@ class TestInterestCommand:
         assert payload["month"] == _month()
         assert payload["rows"][0]["declaration"] == "DECL-1"
 
+    @pytest.mark.usefixtures("pinned")
     def test_a_late_balance_accrues_inside_the_month(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos
     ) -> None:
@@ -66,6 +69,7 @@ class TestInterestCommand:
     ) -> None:
         assert cli("report", "interest", "--month", _month(), "--trader", "NOPE").code == 2
 
+    @pytest.mark.usefixtures("pinned")
     def test_a_paid_balance_is_not_in_the_report(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos
     ) -> None:
@@ -76,6 +80,7 @@ class TestInterestCommand:
         assert interest.build(repos, _clock_month(repos)).lines == ()
 
 
+@pytest.mark.usefixtures("pinned")
 class TestInterestDecisions:
     def test_a_waived_balance_is_listed_with_nothing_accrued(
         self, lodged: dict[str, str], repos: Repos

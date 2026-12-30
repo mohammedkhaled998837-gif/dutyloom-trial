@@ -8,8 +8,14 @@ still reaches them through ``repos.billing``.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from dutyloom.clock import format_instant, parse_instant
+from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
 from dutyloom.spec.billing import Payment
+from dutyloom.spec.common import int_of
+from dutyloom.store.assessment_totals import ALLOCATIONS, IN_FORCE
 from dutyloom.store.db import Session
 from dutyloom.store.sql import like_pattern, limit_tail
 
@@ -17,6 +23,20 @@ PAYMENT_COLUMNS = (
     "id, trader_id, amount_cents, method, reference, received_at, notes, created_at, "
     "reversed_at, reversal_reason"
 )
+
+
+# Payouts use positive statement signs. The authority funds a drawback award
+# in the same transaction as the corresponding refund payout.
+RETURNS = """
+    SELECT trader_id, paid_at AS at, 'credit_refund' AS kind,
+           COALESCE(reference,id) AS reference, amount_cents AS cents, id AS payout_id FROM credit_refunds
+    UNION ALL
+    SELECT trader_id, paid_at, 'refund', COALESCE(reference,id), amount_cents, id
+      FROM refund_claims WHERE state='paid'
+    UNION ALL
+    SELECT trader_id, decided_at, 'drawback', id, -claim_amount_cents, id
+      FROM drawback_claims WHERE state='paid'
+"""
 
 
 class PaymentQueries:
@@ -28,30 +48,45 @@ class PaymentQueries:
         """Read one payment; :class:`BillingRepo` provides the real one."""
         raise NotImplementedError
 
-    def credit_balance(self, trader_id: str) -> Money:
-        """Money received from a trader that no assessment has claimed.
+    def returns_for(self, trader_id: str) -> list[tuple[datetime, str, str, Money]]:
+        """The same payouts used to calculate unused receipts, on their own dates."""
+        rows = self.session.query(f"SELECT * FROM ({RETURNS}) WHERE trader_id = ? ORDER BY at", (trader_id,))
+        return [
+            (parse_instant(row["at"]), row["kind"], row["reference"], Money(int_of(row, "cents")))
+            for row in rows
+        ]
 
-        This is what a downward amendment leaves behind: the payment stays, the
-        charge shrinks, and the difference sits on the account until it is refunded
-        or used. Reversed payments contribute nothing, because the money left, and
-        neither does money already handed back as a credit refund.
+    def return_parts(
+        self, trader_id: str, amount: Money, *, except_claim: str | None = None
+    ) -> dict[str, int]:
+        """Freeze the source receipts in the payout's existing audit event.
+
+        A backdated transfer or a later unallocation must never move a completed
+        return from one receipt to another. The write transaction owns this read.
         """
-        cents = self.session.count(
-            """
-            SELECT COALESCE(SUM(p.amount_cents), 0)
-                 - COALESCE((SELECT SUM(pa.amount_cents)
-                               FROM payment_allocations pa
-                               JOIN payments ap ON ap.id = pa.payment_id
-                              WHERE ap.trader_id = ? AND ap.reversed_at IS NULL), 0)
-                 - COALESCE((SELECT SUM(cr.amount_cents)
-                               FROM credit_refunds cr
-                              WHERE cr.trader_id = ?), 0)
-              FROM payments p
-             WHERE p.trader_id = ? AND p.reversed_at IS NULL
-            """,
-            (trader_id, trader_id, trader_id),
+        left = amount.cents
+        parts: dict[str, int] = {}
+        for row in self.unapplied_all(trader_id=trader_id, except_claim=except_claim):
+            taken = min(left, int_of(row, "unapplied_cents"))
+            parts[str(row["payment_id"])] = taken
+            left -= taken
+            if not left:
+                return parts
+        raise DutyloomError(ErrorCode.INVALID_MONEY, "the credit no longer covers this refund")
+
+    def credit_balance(
+        self,
+        trader_id: str,
+        *,
+        reserve_claims: bool = False,
+        except_claim: str | None = None,
+        until: datetime | None = None,
+    ) -> Money:
+        """Cash held, including pending claims unless asking what can be spent."""
+        rows = self.unapplied_all(
+            trader_id=trader_id, reserve_claims=reserve_claims, except_claim=except_claim, until=until
         )
-        return Money(max(0, cents))
+        return Money(sum(int_of(row, "unapplied_cents") for row in rows))
 
     def find_payments(
         self,
@@ -85,7 +120,7 @@ class PaymentQueries:
             clauses.append("p.received_at >= ?")
             params.append(start)
         if end is not None:
-            clauses.append("p.received_at <= ?")
+            clauses.append("p.received_at < ?")
             params.append(end)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         tail, tail_params = limit_tail(limit)
@@ -94,56 +129,98 @@ class PaymentQueries:
         return [Payment.from_row(row) for row in self.session.query(sql, tuple(params))]
 
     def unapplied_all(
-        self, *, trader_id: str | None = None, limit: int | None = None
+        self,
+        *,
+        trader_id: str | None = None,
+        limit: int | None = None,
+        reserve_claims: bool = True,
+        except_claim: str | None = None,
+        until: datetime | None = None,
     ) -> list[dict[str, object]]:
-        """Every payment still holding money no assessment claimed, oldest first.
+        """Assign unlinked payouts to the oldest unused receipts, including on old books.
 
-        The same rule as :meth:`unallocated`, read as one query rather than a payment at a
-        time: money the broker is holding for somebody is a queue to work through, and a
-        report that walked every payment would read the whole book to find the few.
+        An allocation above the original assessment is itself surplus. Count only
+        the part that covered the charge. Apply the page limit after distributing
+        payouts, or a second page could spend the same money again.
         """
-        params: list[object] = []
-        trader_clause = ""
-        if trader_id is not None:
-            trader_clause = " AND p.trader_id = ?"
-            params.append(trader_id)
+        tail, extra = limit_tail(limit)
+        stop = format_instant(until or datetime.max.replace(tzinfo=timezone.utc))
+        # For an open ledger the allocation table is already the snapshot.
+        links = (
+            """cutoff AS (SELECT ? AS stop), allocations AS (
+            SELECT pa.payment_id,pa.assessment_id AS charge,pa.amount_cents,p.received_at
+              FROM payment_allocations pa JOIN payments p ON p.id=pa.payment_id
+             WHERE p.reversed_at IS NULL
+        )"""
+            if until is None
+            else ALLOCATIONS
+        )
         rows = self.session.query(
             f"""
-            SELECT * FROM (
-            SELECT p.id           AS payment_id,
-                   p.trader_id    AS trader_id,
-                   p.reference    AS reference,
-                   p.method       AS method,
-                   p.amount_cents AS amount_cents,
-                   p.received_at  AS received_at,
-                   t.code         AS trader,
-                   p.amount_cents - COALESCE(
-                       (SELECT SUM(pa.amount_cents)
-                          FROM payment_allocations pa
-                         WHERE pa.payment_id = p.id), 0) AS unapplied_cents
-              FROM payments p
-              JOIN traders t ON t.id = p.trader_id
-             WHERE p.reversed_at IS NULL{trader_clause}
-            ) WHERE unapplied_cents > 0
-             ORDER BY received_at ASC, payment_id ASC
-            {f"LIMIT {int(limit)}" if limit is not None else ""}
+            WITH {links}, applied AS (
+                SELECT pa.payment_id, pa.amount_cents, a.total_cents,
+                       SUM(pa.amount_cents) OVER (
+                           PARTITION BY a.id ORDER BY pa.received_at, pa.payment_id
+                       ) AS running
+                  FROM allocations pa JOIN assessments a ON a.id = pa.charge
+                  JOIN declarations d ON d.id = a.declaration_id, cutoff
+                 WHERE {IN_FORCE} AND a.created_at < stop
+            ), used AS (
+                SELECT payment_id,
+                       SUM(MAX(0, amount_cents - MAX(0, running - total_cents))) AS cents
+                  FROM applied GROUP BY payment_id
+            ), cash_returns AS (
+                SELECT * FROM ({RETURNS}), cutoff WHERE at < stop
+            ), linked AS (
+                SELECT r.trader_id, part.key AS payment_id, SUM(part.value) AS cents
+                  FROM cash_returns r
+                  JOIN audit_events e ON e.entity_id = r.payout_id
+                   AND ((e.entity='credit_refund' AND e.action='create')
+                     OR (e.entity='refund_claim' AND e.action='paid'))
+                  JOIN json_each(e.payload, '$.receipt_cents') part
+                  JOIN payments p ON p.id=part.key AND p.trader_id=r.trader_id
+                 WHERE p.received_at < r.stop
+                 GROUP BY r.trader_id, part.key
+            ), payouts AS (
+                -- Attribute only the unlinked remainder and open reservations by FIFO.
+                SELECT trader_id, cents AS amount_cents FROM cash_returns
+                UNION ALL
+                SELECT trader_id, -cents FROM linked
+                UNION ALL
+                SELECT trader_id, amount_cents FROM refund_claims
+                 WHERE ? AND id IS NOT ? AND state IN ('open', 'submitted', 'approved')
+            ), returned AS (
+                SELECT trader_id, SUM(amount_cents) AS cents FROM payouts GROUP BY trader_id
+            ), receipts AS (
+                SELECT p.rowid AS sequence, p.id AS payment_id, p.trader_id, p.reference, p.method,
+                       p.amount_cents,p.received_at, t.code AS trader,
+                       p.amount_cents - COALESCE(u.cents, 0) - COALESCE(l.cents, 0) AS spare,
+                       COALESCE(r.cents, 0) AS spent
+                  FROM payments p JOIN traders t ON t.id = p.trader_id
+                  LEFT JOIN used u ON u.payment_id = p.id
+                  LEFT JOIN linked l ON l.payment_id = p.id
+                  LEFT JOIN returned r ON r.trader_id = p.trader_id
+                 CROSS JOIN cutoff
+                 WHERE p.received_at < stop AND (p.reversed_at IS NULL OR p.reversed_at >= stop)
+                   AND (? IS NULL OR p.trader_id = ?)
+            ), balances AS (
+                SELECT *, MIN(spare, SUM(spare) OVER (
+                    PARTITION BY trader_id ORDER BY received_at, sequence
+                ) - spent) AS unapplied_cents FROM receipts
+            )
+            SELECT payment_id, trader_id, reference, method, amount_cents,
+                   received_at, trader, unapplied_cents
+              FROM balances WHERE unapplied_cents > 0
+             ORDER BY received_at, sequence {tail}
             """,
-            tuple(params),
+            (stop, stop, stop, reserve_claims, except_claim, trader_id, trader_id, *extra),
         )
         return [dict(row) for row in rows]
 
     def unallocated(self, payment_id: str) -> Money:
-        """What is left of a payment to allocate.
-
-        A reversed payment has nothing left: the money went back, and its
-        allocations were removed, so reading the difference would offer the same
-        money again.
-        """
+        """Spendable part of this receipt after returns and pending claims."""
         payment = self.get_payment(payment_id)
-        if payment.is_reversed:
-            return Money.zero()
-        allocated = self.session.count(
-            "SELECT COALESCE(SUM(amount_cents), 0) FROM payment_allocations WHERE payment_id = ?",
-            (payment_id,),
-        )
-        return Money(payment.amount.cents - allocated)
+        for row in self.unapplied_all(trader_id=payment.trader_id):
+            if row["payment_id"] == payment_id:
+                return Money(int_of(row, "unapplied_cents"))
+        return Money.zero()

@@ -19,6 +19,9 @@ from dutyloom.spec.traders import Trader
 _T = TypeVar("_T")
 
 
+WINDOW_END_HELP = "Stop before this ISO-8601 instant, or include the entire desk day for YYYY-MM-DD."
+
+
 def _mark_planning() -> None:
     """Tell the application context that this command is planning, so its answer can say so."""
     context = click.get_current_context(silent=True)

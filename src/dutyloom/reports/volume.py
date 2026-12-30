@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import month_key
 from dutyloom.domain.context import Repos
 from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
@@ -102,11 +103,6 @@ class VolumeReport:
         }
 
 
-def month_key(instant: datetime) -> str:
-    """The ``YYYY-MM`` a date belongs to, in the clock's own zone."""
-    return f"{instant.year:04d}-{instant.month:02d}"
-
-
 def build(
     repos: Repos,
     *,
@@ -128,16 +124,16 @@ def build(
     released: dict[str, int] = {}
     voided: dict[str, int] = {}
     for declaration in declarations:
-        born = month_key(declaration.created_at)
+        born = month_key(declaration.created_at, repos.session.timezone)
         created[born] = created.get(born, 0) + 1
         if declaration.lodged_at is not None:
-            key = month_key(declaration.lodged_at)
+            key = month_key(declaration.lodged_at, repos.session.timezone)
             lodged[key] = lodged.get(key, 0) + 1
         if declaration.released_at is not None:
-            key = month_key(declaration.released_at)
+            key = month_key(declaration.released_at, repos.session.timezone)
             released[key] = released.get(key, 0) + 1
         if declaration.state is DeclarationState.VOID:
-            key = month_key(declaration.updated_at)
+            key = month_key(declaration.updated_at, repos.session.timezone)
             voided[key] = voided.get(key, 0) + 1
     labels = sorted(set(created) | set(lodged) | set(released) | set(voided))
     keep = max(1, months)

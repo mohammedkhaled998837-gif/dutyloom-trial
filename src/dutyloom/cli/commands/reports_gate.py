@@ -11,8 +11,8 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.commands.reports import reports_group
-from dutyloom.cli.common import app_of, emit_payload, require_limit, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.reports import (
     bonds,
     deadlines,
@@ -172,7 +172,7 @@ def report_transit(ctx: click.Context, closing_days: int) -> int:
 
 @reports_group.command("programs")
 @click.option("--since", "since_text", default=None, help="Lodged on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Lodged on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=100, show_default=True, help="How many programs to list.")
 @click.pass_context
 def report_programs(ctx: click.Context, since_text: str | None, until_text: str | None, limit: int) -> int:
@@ -182,8 +182,8 @@ def report_programs(ctx: click.Context, since_text: str | None, until_text: str 
     with app.read() as repos:
         report = programs.build(
             repos,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
             limit=limit,
         )
     return emit_payload(ctx, report.to_dict(), title="preference programs")

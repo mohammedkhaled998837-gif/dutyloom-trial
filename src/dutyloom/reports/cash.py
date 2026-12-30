@@ -5,8 +5,8 @@ crossed the broker's account. They are different questions and they disagree on
 purpose: a payment received in March may settle duty assessed in February, and a
 refund paid in March gives back money collected in January.
 
-Money out is kept in its own two lines rather than netted into the collection
-figure. A returned payment and a refund are not negative receipts - one is money
+Outgoing movements are shown separately from gross receipts.
+A returned payment and a refund are not negative receipts - one is money
 that never stayed, the other is money the broker decided to give back - and a report
 that subtracts them silently cannot be reconciled against a statement.
 """
@@ -18,7 +18,6 @@ from datetime import date
 from typing import Any
 
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 from dutyloom.reports.month_close import MonthWindow
 
@@ -88,27 +87,26 @@ def build(repos: Repos, window: MonthWindow, *, trader_id: str | None = None) ->
     payments = repos.billing.payments_in_window(
         start=window.starts_at, end=window.ends_at, trader_id=trader_id
     )
-    refunds = repos.refunds.paid_in_window(start=window.starts_at, end=window.ends_at)
-    if trader_id is not None:
-        refunds = [claim for claim in refunds if claim.trader_id == trader_id]
-    outstanding: list[Money] = []
-    for assessment in repos.assessments.outstanding(trader_id):
-        if assessment.created_at < window.ends_at:
-            balance = balance_for(repos, assessment).outstanding
-            if balance.cents > 0:
-                outstanding.append(balance)
+    returns = repos.billing.payments_in_window(
+        start=window.starts_at, end=window.ends_at, trader_id=trader_id, reversals=True
+    )
+    refunds = repos.refunds.paid_in_window(start=window.starts_at, end=window.ends_at, trader_id=trader_id)
+    balances = repos.assessments.balances_before(window.ends_at, trader_id)
+    outstanding = [amount for amount in balances.values() if amount.cents > 0]
     return CashReport(
         window=window,
         # A receipt that was reversed still came in and then went back out: counting it as
         # received and as returned is the whole story, and leaving it out of received while
         # subtracting it from returned took the same ten pounds off twice (defect 14).
         received=_line([payment.amount for payment in payments]),
-        returned=_line([payment.amount for payment in payments if payment.is_reversed]),
+        returned=_line([payment.amount for payment in returns]),
         refunded=_line([claim.amount for claim in refunds]),
         credit_refunded=_line(
             [
                 refund.amount
-                for refund in repos.credit_refunds.in_window(start=window.starts_at, end=window.ends_at)
+                for refund in repos.credit_refunds.in_window(
+                    start=window.starts_at, end=window.ends_at, trader_id=trader_id
+                )
             ]
         ),
         outstanding=_line(outstanding),

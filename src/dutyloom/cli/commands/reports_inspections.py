@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, require_limit, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.domain.validation import require_code
 from dutyloom.reports import inspections
 
@@ -20,7 +20,7 @@ def register_report_inspections(group: click.Group) -> None:
     @group.command("inspections")
     @click.option("--trader", "trader_code", default=None)
     @click.option("--since", "since_text", default=None, help="Held on or after this instant.")
-    @click.option("--until", "until_text", default=None, help="Held on or before this instant.")
+    @click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
     @click.option("--limit", type=int, default=2000, show_default=True, help="How many files to read.")
     @click.option("--top", type=int, default=20, show_default=True, help="How many to list.")
     @click.pass_context
@@ -43,8 +43,8 @@ def register_report_inspections(group: click.Group) -> None:
                 trader_id = require_trader(repos, require_code(trader_code, field="trader code")).id
             report = inspections.build(
                 repos,
-                since=parse_instant(since_text) if since_text else None,
-                until=parse_instant(until_text) if until_text else None,
+                since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+                until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
                 trader_id=trader_id,
                 limit=limit,
             )

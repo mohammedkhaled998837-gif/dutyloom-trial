@@ -339,9 +339,8 @@ class BondService:
                     "requested_cents": amount.cents,
                 },
             )
-        drawn = self.repos.billing.draw_on_bond(bond_id, amount)
         self.repos.billing.record_deferral(bond_id, declaration_id, amount)
-        return DeferralResult(bond=drawn, deferred=amount)
+        return DeferralResult(bond=self.repos.billing.get_bond(bond_id), deferred=amount)
 
     def _deferrable(self, declaration_id: str) -> Money:
         """The duty still owed on a declaration, less what is already deferred.
@@ -362,9 +361,9 @@ class BondService:
         deferred = self.repos.billing.open_deferrals(declaration.id).cents
         return Money(max(0, remaining - deferred))
 
-    def settle(self, bond_id: str, amount: Money) -> Bond:
+    def settle(self, bond_id: str, amount: Money, *, at: datetime | None = None) -> Bond:
         """Release deferred room once the duty has been paid."""
-        return self.repos.billing.release_bond(bond_id, amount)
+        return self.repos.billing.release_bond(bond_id, amount, at=at)
 
     def extend_transit(self, transit_id: str, *, days: int, reason: str) -> TransitMovement:
         """Push a bonded movement's deadline out when the authority grants an extension.

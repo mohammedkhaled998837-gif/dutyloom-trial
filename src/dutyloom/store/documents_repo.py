@@ -111,7 +111,7 @@ class DocumentsRepo:
               FROM declaration_documents doc
               JOIN declarations d ON d.id = doc.declaration_id
               JOIN traders t ON t.id = d.trader_id
-             WHERE doc.created_at >= ? AND doc.created_at <= ?
+             WHERE doc.created_at >= ? AND doc.created_at < ?
              ORDER BY doc.created_at ASC, doc.id ASC
              {tail}
             """,

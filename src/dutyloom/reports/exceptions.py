@@ -9,10 +9,10 @@ person needs to act on it, never a summary that has lost the reference.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
-from dutyloom.clock import day_of, elapsed_days
+from dutyloom.clock import FIRST_INSTANT, day_of, day_window, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.domain.staleness import stale_declarations
 from dutyloom.ledger.balances import balance_for, interest_for
@@ -23,7 +23,7 @@ from dutyloom.store.declarations_repo import DeclarationFilter
 
 #: The row an exception lands in when nothing on it names a trader.
 UNATTRIBUTED = "unattributed"
-FIRST_INSTANT = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
 DRAWBACK_WARNING_DAYS = 14
 
 
@@ -170,7 +170,9 @@ def _zero_duty_assessments(repos: Repos, now: datetime) -> list[Exception_]:
     beside the holds and the lapsed waivers rather than in a shipment that has already moved.
     """
     items: list[Exception_] = []
-    assessments = repos.assessments.finalised_in_window(start=FIRST_INSTANT, end=now)
+    assessments = repos.assessments.finalised_in_window(
+        start=FIRST_INSTANT, end=day_window(day_of(now, repos.session.timezone), repos.session.timezone)[1]
+    )
     for assessment in assessments:
         if assessment.total.cents != 0 or assessment.customs_value.cents <= 0:
             continue

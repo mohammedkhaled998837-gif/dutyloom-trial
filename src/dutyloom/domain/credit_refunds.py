@@ -35,8 +35,9 @@ class CreditRefundService:
         note = require_reason(
             reason, message="giving money back needs a reason on the record", **{"trader": trader_id}
         )
+        self.repos.session.require_occurred(paid_at)
         require_positive(amount, what="credit refund")
-        held = self.repos.billing.credit_balance(trader_id)
+        held = self.repos.billing.credit_balance(trader_id, reserve_claims=True)
         if amount.cents > held.cents:
             raise DutyloomError(
                 ErrorCode.PAYMENT_EXCEEDS_BALANCE,
@@ -50,6 +51,7 @@ class CreditRefundService:
             reference=reference,
             paid_at=paid_at,
             actor=self.repos.actor,
+            receipt_cents=self.repos.billing.return_parts(trader_id, amount),
         )
 
 

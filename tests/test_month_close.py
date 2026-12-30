@@ -58,14 +58,14 @@ class TestReport:
             "--method",
             "transfer",
             "--received-at",
-            f"{_this_month()}-05T10:00:00Z",
+            f"{_this_month()}-01T00:00:00Z",
         )
         result = cli("report", "month-close", "--month", _this_month())
         assert result.payload is not None
         assert result.payload["collected"]["count"] == 1
         assert result.payload["outstanding"]["total"] == "$0.00"
 
-    def test_a_reversed_payment_is_not_collection(
+    def test_receipt_and_return_are_separate_movements(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
         recorded = cli(
@@ -78,14 +78,15 @@ class TestReport:
             "--method",
             "cheque",
             "--received-at",
-            f"{_this_month()}-05T10:00:00Z",
+            f"{_this_month()}-01T00:00:00Z",
         )
         assert recorded.payload is not None
         payment_id = recorded.payload["payment"]["id"]
         cli("payment", "reverse", "--payment", payment_id, "--reason", "bounced")
         result = cli("report", "month-close", "--month", _this_month())
         assert result.payload is not None
-        assert result.payload["collected"]["count"] == 0
+        assert result.payload["collected"]["count"] == 1
+        assert result.payload["collected"]["total"] == result.payload["reversed"]["total"]
         assert result.payload["reversed"]["count"] == 1
         assert result.payload["outstanding"]["total"] != "$0.00"
 

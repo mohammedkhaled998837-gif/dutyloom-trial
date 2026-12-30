@@ -15,11 +15,20 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, tzinfo
+from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 
-from dutyloom.clock import UTC, Clock, SystemClock, day_of, format_instant
+from dutyloom.clock import (
+    UTC,
+    Clock,
+    SystemClock,
+    day_of,
+    day_window,
+    format_instant,
+    month_key,
+    parse_instant,
+)
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ids import EntityPrefix
 from dutyloom.retry import DEFAULT_POLICY, RetryPolicy, is_busy, retry_call
@@ -56,6 +65,21 @@ class Session:
     def today(self) -> date:
         """The operator's calendar day, from this session's clock and timezone."""
         return day_of(self.clock.now(), self.timezone)
+
+    def tomorrow(self) -> datetime:
+        """Exclusive end of the desk day, including days with an offset change."""
+        return day_window(self.today(), self.timezone)[1]
+
+    def require_occurred(self, instant: datetime) -> None:
+        """Recorded events may be entered through today in the desk's zone."""
+        when = day_of(instant, self.timezone)
+        today = self.today()
+        if when > today:
+            raise DutyloomError(
+                ErrorCode.INVALID_DATE,
+                f"event date {when} is after today ({today})",
+                details={"date": when.isoformat(), "today": today.isoformat()},
+            )
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
         """Run one statement and return the number of rows it touched."""
@@ -179,6 +203,10 @@ class Store:
             ) from exc
         try:
             connection.row_factory = sqlite3.Row
+            tz = self.timezone
+            connection.create_function(
+                "desk_month", 1, lambda stamp: month_key(parse_instant(stamp), tz), deterministic=True
+            )
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")

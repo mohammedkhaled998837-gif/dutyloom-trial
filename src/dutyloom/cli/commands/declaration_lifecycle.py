@@ -6,12 +6,26 @@ family gets its own file, and the group registers it here.
 
 from __future__ import annotations
 
+from typing import Any
+
 import click
 
-from dutyloom.cli.common import app_of, emit_payload, plan_or_apply, require_declaration
+from dutyloom.cli.common import app_of, emit_payload, fmt_of, plan_or_apply, require_declaration
+from dutyloom.cli.render import notice_line
 from dutyloom.clock import parse_instant
 from dutyloom.domain.declarations import DeclarationService
 from dutyloom.domain.lodgement_preview import LodgementPreview
+
+
+def _show_notices(ctx: click.Context, payload: dict[str, Any], notices: list[str]) -> None:
+    """Keep JSON structured. Tables and CSV would otherwise hide list-valued notices."""
+    if not notices or fmt_of(ctx) == "json":
+        return
+    text = notice_line(notices)
+    if fmt_of(ctx) == "csv":
+        payload["rows"] = [{**row, "notice": text} for row in payload.get("rows") or [{}]]
+    else:
+        payload["notice"] = text
 
 
 @click.command("lodge")
@@ -27,20 +41,27 @@ from dutyloom.domain.lodgement_preview import LodgementPreview
 def declaration_lodge(ctx: click.Context, number: str, lodged_at_text: str | None, dry_run: bool) -> int:
     """Lodge a declaration: compute its assessment and consume any quota it uses."""
     app = app_of(ctx)
+    lodged_at = parse_instant(lodged_at_text) if lodged_at_text else None
     if dry_run:
         # The preview runs where the lodge would run: inside a write session, in a savepoint. A
         # preview that only reads cannot promise what the write will do, which is how it once said
         # "would not lodge" while the lodge went ahead.
         with app.write() as repos:
             declaration = require_declaration(repos, number)
-            preview = plan_or_apply(repos, True, lambda: LodgementPreview(repos).preview(declaration.id))
-        return emit_payload(ctx, preview.to_dict(), title="lodgement preview")
-    lodged_at = parse_instant(lodged_at_text) if lodged_at_text else None
+            if lodged_at is not None:
+                repos.session.require_occurred(lodged_at)
+            preview = plan_or_apply(
+                repos, True, lambda: LodgementPreview(repos).preview(declaration.id, at=lodged_at)
+            )
+        payload = preview.to_dict()
+        _show_notices(ctx, payload, preview.charge.get("notices", []))
+        return emit_payload(ctx, payload, title="lodgement preview")
     with app.write() as repos:
         declaration = require_declaration(repos, number)
         result = DeclarationService(repos).lodge(declaration.id, at=lodged_at)
     payload = result.to_dict()
     payload["rows"] = [line.to_dict() for line in result.build.lines]
+    _show_notices(ctx, payload, result.build.notices)
     return emit_payload(ctx, payload, title="assessment")
 
 

@@ -113,7 +113,9 @@ def lodge_shipment(
                 LodgedInBatch(
                     declaration=declaration.number,
                     total=str(totals.get("total", "")) if isinstance(totals, dict) else "",
-                    notices=tuple(str(notice) for notice in preview.get("notices", ()) or ()),
+                    notices=tuple(str(notice) for notice in charge.get("notices", ()))
+                    if isinstance(charge, dict)
+                    else (),
                 )
             )
             continue

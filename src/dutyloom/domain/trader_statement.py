@@ -1,16 +1,7 @@
-"""A trader's statement for a period: what was charged, what came in, what is left.
+"""One signed account history for the trader statement, the ledger and the trial balance.
 
-A trader's bookkeeper asks one question at the end of a month - what did we owe you at the
-start, what did you charge us, what did we pay, what do we owe now - and the answer has to
-add up on its own page. The opening is not stored anywhere: it is what the movements before
-the period leave owed, worked out from the same two rules the ledger uses, and the closing is
-that opening plus this period's charges less its payments - so a statement for any period adds
-up on its own, and one whose period ends now agrees with the balance beside it.
-
-Charges are final assessments, because an assessment that was superseded is not what the
-declaration owes; payments are the ones that were not reversed, because a reversed payment
-put the money back. Both are read through the window queries the reconciliation reports
-already use.
+A receipt reduces the debt on its bank date. Reversals and both kinds of payout
+increase it on their own dates. A recovery reinstates debt as the new receipt pays it.
 """
 
 from __future__ import annotations
@@ -23,13 +14,11 @@ from typing import Any
 from dutyloom.clock import format_instant
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
+from dutyloom.spec.enums import AssessmentState, DeclarationState
 from dutyloom.spec.traders import Trader
+from dutyloom.store.sql import require_window
 
 __all__ = ["StatementLine", "TraderStatement", "TraderStatementService"]
-
-# The instant before every record the ledger can hold, so a window that starts here reaches back
-# past the first movement rather than leaving it out of the opening.
-FIRST_INSTANT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -97,6 +86,69 @@ def in_reading_order(lines: Sequence[StatementLine]) -> list[StatementLine]:
     )
 
 
+def _charges(repos: Repos, trader_id: str, until: datetime) -> list[tuple[datetime, str, str, Money]]:
+    """Charge once. Subsequent versions change that charge on their own dates.
+
+    A statement opening must match the previous closing even when this period
+    contains a replacement or void. Selecting only today's version erases it.
+    """
+    entries: list[tuple[datetime, str, str, Money]] = []
+    versions = repos.assessments.versions_for_trader(trader_id)
+    replaced = {a.superseded_by: a.total for a in versions if a.superseded_by}
+    for assessment in versions:
+        if assessment.created_at >= until or assessment.state is AssessmentState.DRAFT:
+            continue
+        declaration = repos.declarations.get(assessment.declaration_id)
+        reference = f"{declaration.number} v{assessment.version}"
+        previous = replaced.get(assessment.id)
+        if previous is None:
+            entries.append((assessment.created_at, "charge", reference, assessment.total))
+        elif previous != assessment.total:
+            entries.append((assessment.created_at, "amendment", reference, assessment.total - previous))
+        if assessment.state is AssessmentState.VOID or (
+            declaration.state is DeclarationState.VOID and assessment.state is AssessmentState.FINAL
+        ):
+            entries.append((declaration.updated_at, "void", reference, -assessment.total))
+    return entries
+
+
+def _receipts(repos: Repos, trader_id: str) -> list[tuple[datetime, str, str, Money]]:
+    """Money in, and the reversal of any payment that did not stay."""
+    entries: list[tuple[datetime, str, str, Money]] = []
+    for payment in repos.billing.payments(trader_id, limit=None):
+        entries.append((payment.received_at, "receipt", payment.reference or payment.id, -payment.amount))
+        if payment.reversed_at is not None:
+            entries.append((payment.reversed_at, "reversal", payment.reference or payment.id, payment.amount))
+    return entries
+
+
+def _abandoned(repos: Repos, trader_id: str) -> list[tuple[datetime, str, str, Money]]:
+    """An eventual recovery or restoration leaves the original write-off in its month."""
+    rows = repos.write_offs.for_trader(trader_id, include_restored=True)
+    entries = [(row.written_at, "write_off", row.reason, -row.amount) for row in rows]
+    recovered = {row.id: row for row in rows if row.recovered.cents}
+    for row in rows:
+        if row.restored_at is not None:
+            entries.append((row.restored_at, "restore", row.restore_reason or row.reason, row.amount))
+    if recovered:
+        for event in repos.audit.recoveries():
+            if event.entity_id in recovered:
+                entries.append(
+                    (event.at, "recovery", event.entity_id, Money(int(event.payload["amount_cents"])))
+                )
+    return entries
+
+
+def account_entries(
+    repos: Repos, trader_id: str, *, until: datetime | None = None
+) -> list[tuple[datetime, str, str, Money]]:
+    """Debits raise the balance. Both kinds of payout consume held receipts."""
+    cutoff = until or datetime.max.replace(tzinfo=timezone.utc)
+    entries = _charges(repos, trader_id, cutoff) + _receipts(repos, trader_id)
+    entries += _abandoned(repos, trader_id) + repos.billing.returns_for(trader_id)
+    return sorted((entry for entry in entries if entry[0] < cutoff), key=lambda entry: entry[0])
+
+
 class TraderStatementService:
     """Builds one trader's statement for a period from the records that own the numbers."""
 
@@ -104,90 +156,58 @@ class TraderStatementService:
         self.repos = repos
 
     def opening_before(self, trader_id: str, instant: datetime) -> Money:
-        """What the trader owed when the period opened, from the movements before it.
-
-        Not the balance beside the statement: that one answers "what is owed now", so a period
-        that ended earlier would open on the present and close on it - a trader the desk holds
-        $40 for read a page that said they had settled (defect 12). Charges add and receipts
-        subtract, the same sign the balance uses, so the page and the balance agree whenever the
-        period ends at the instant the balance is read.
-        """
-        charges = self.repos.assessments.finalised_in_window(
-            start=FIRST_INSTANT, end=instant, trader_id=trader_id, strict_end=True
-        )
-        payments = [
-            payment
-            for payment in self.repos.billing.payments_in_window(
-                start=FIRST_INSTANT, end=instant, trader_id=trader_id, strict_end=True
-            )
-            if not payment.is_reversed
-        ]
-        payouts = self.repos.refunds.paid_in_window(start=FIRST_INSTANT, end=instant, trader_id=trader_id)
         return Money(
-            sum(assessment.total.cents for assessment in charges)
-            - sum(payment.amount.cents for payment in payments)
-            - sum(payout.amount.cents for payout in payouts)
+            sum(
+                amount.cents
+                for at, _, _, amount in account_entries(self.repos, trader_id, until=instant)
+                if at < instant
+            )
         )
 
     def statement(self, trader_id: str, *, start: datetime, end: datetime) -> TraderStatement:
-        """Charge, payment and balance for one trader between two instants, oldest first."""
+        """Use the same signed movements as the running statement."""
+        require_window(start, end)
         trader = self.repos.traders.get(trader_id)
-        assessments = self.repos.assessments.finalised_in_window(start=start, end=end, trader_id=trader.id)
-        payments = [
-            payment
-            for payment in self.repos.billing.payments_in_window(start=start, end=end, trader_id=trader.id)
-            if not payment.is_reversed
-        ]
-        payouts = self.repos.refunds.paid_in_window(start=start, end=end, trader_id=trader.id)
+        entries = account_entries(self.repos, trader_id, until=end)
+        opening = Money(sum(amount.cents for at, _, _, amount in entries if at < start))
         lines: list[StatementLine] = []
-        for payout in payouts:
+        for at, kind, ref, amount in entries:
+            reference = ref
+            if not start <= at < end:
+                continue
+            description = kind.replace("_", " ")
+            if kind == "charge":
+                reference, _, version = reference.rpartition(" v")
+                description = f"duty and tax assessed, version {version}"
             lines.append(
                 StatementLine(
-                    at=payout.paid_at or payout.opened_at,
-                    kind="refund",
-                    reference=payout.reference or payout.id,
-                    description=payout.reason,
-                    amount=payout.amount,
-                    debit=False,
+                    at=at,
+                    kind="payment" if kind == "receipt" else kind,
+                    reference=reference,
+                    description=description,
+                    amount=abs(amount),
+                    debit=amount.cents >= 0,
                 )
             )
-        for assessment in assessments:
-            declaration = self.repos.declarations.get(assessment.declaration_id)
-            lines.append(
-                StatementLine(
-                    at=assessment.created_at,
-                    kind="charge",
-                    reference=declaration.number,
-                    description=f"duty and tax assessed, version {assessment.version}",
-                    amount=assessment.total,
-                    debit=True,
-                )
-            )
-        for payment in payments:
-            lines.append(
-                StatementLine(
-                    at=payment.received_at,
-                    kind="payment",
-                    reference=payment.reference or payment.method.value,
-                    description=f"payment received by {payment.method.value}",
-                    amount=payment.amount,
-                    debit=False,
-                )
-            )
-        ordered = in_reading_order(lines)
-        charges = Money(sum(assessment.total.cents for assessment in assessments))
-        paid = Money(sum(payment.amount.cents for payment in payments))
-        refunded = Money(sum(payout.amount.cents for payout in payouts))
-        opening = self.opening_before(trader.id, start)
-        closing = Money(opening.cents + charges.cents - paid.cents - refunded.cents)
+
+        def total(*kinds: str) -> Money:
+            return Money(sum(line.amount.cents for line in lines if line.kind in kinds))
+
+        movement = sum(line.amount.cents if line.debit else -line.amount.cents for line in lines)
         return TraderStatement(
             trader=trader,
             start=start,
             end=end,
             opening=opening,
-            charges=charges,
-            payments=paid,
-            refunded=refunded,
-            closing=closing,
-            lines=tuple(ordered),
+            charges=Money(
+                sum(
+                    line.amount.cents if line.debit else -line.amount.cents
+                    for line in lines
+                    if line.kind in {"charge", "amendment", "void"}
+                )
+            ),
+            payments=total("payment"),
+            refunded=total("refund", "credit_refund"),
+            closing=Money(opening.cents + movement),
+            lines=tuple(in_reading_order(lines)),
         )

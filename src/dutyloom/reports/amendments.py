@@ -211,6 +211,8 @@ def build(
     *,
     trader_id: str | None = None,
     biggest: int | None = BIGGEST_LIMIT,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> AmendmentReport:
     """Every declaration with more than one assessment version, largest movement first.
 
@@ -219,11 +221,26 @@ def build(
     not an amendment and stays out entirely.
     """
     now = repos.session.clock.now()
-    events = _amend_events(repos)
+    events = [
+        event
+        for event in _amend_events(repos)
+        if (since is None or event.at >= since) and (until is None or event.at < until)
+    ]
     declarations = repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=None))
+    if trader_id is not None:
+        owned = {declaration.id for declaration in declarations}
+        events = [event for event in events if event.entity_id in owned]
     lines: list[AmendmentLine] = []
     for declaration in declarations:
-        versions = repos.assessments.versions(declaration.id)
+        versions = [
+            version
+            for version in repos.assessments.versions(declaration.id)
+            if until is None or version.created_at < until
+        ]
+        if since is not None:
+            # Compare against the last pre-period version, never an earlier amendment.
+            prior = [v for v in versions if v.created_at < since]
+            versions = prior[-1:] + [v for v in versions if v.created_at >= since]
         if len(versions) < 2:
             continue
         trader = repos.traders.get(declaration.trader_id)

@@ -9,10 +9,10 @@ nobody renewed is a charge that has quietly started again, and the trader has no
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, tzinfo
 from typing import Any
 
-from dutyloom.clock import day_of
+from dutyloom.clock import UTC, day_of, month_key
 from dutyloom.domain.context import Repos
 from dutyloom.ledger.balances import interest_for
 from dutyloom.money import Money
@@ -283,15 +283,10 @@ def build(repos: Repos, *, trader_id: str | None = None) -> WaiverReport:
         )
     lines.sort(key=lambda line: (line.waived_at, line.declaration), reverse=True)
     ordered = tuple(lines)
-    return WaiverReport(lines=ordered, as_of=now, months=by_month(ordered))
+    return WaiverReport(lines=ordered, as_of=now, months=by_month(ordered, repos.session.timezone))
 
 
-def month_key(instant: datetime) -> str:
-    """The ``YYYY-MM`` a decision belongs to."""
-    return f"{instant.year:04d}-{instant.month:02d}"
-
-
-def by_month(lines: tuple[WaiverLine, ...] | list[WaiverLine]) -> tuple[MonthWaivers, ...]:
+def by_month(lines: tuple[WaiverLine, ...] | list[WaiverLine], tz: tzinfo = UTC) -> tuple[MonthWaivers, ...]:
     """Fold the decisions by the month they were made in, oldest first.
 
     Goodwill is a budget nobody writes down: the report shows what is being held back today, and
@@ -301,7 +296,7 @@ def by_month(lines: tuple[WaiverLine, ...] | list[WaiverLine]) -> tuple[MonthWai
     """
     buckets: dict[str, list[WaiverLine]] = {}
     for line in lines:
-        buckets.setdefault(month_key(line.waived_at), []).append(line)
+        buckets.setdefault(month_key(line.waived_at, tz), []).append(line)
     rows = [
         MonthWaivers(
             month=month,

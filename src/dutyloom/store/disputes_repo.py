@@ -94,7 +94,7 @@ class DisputesRepo:
             clauses.append("resolved_at >= ?")
             params.append(format_instant(since))
         if until is not None:
-            clauses.append("resolved_at <= ?")
+            clauses.append("resolved_at < ?")
             params.append(format_instant(until))
         rows = self.session.query(
             f"SELECT {_COLUMNS} FROM disputes WHERE {' AND '.join(clauses)} ORDER BY resolved_at",

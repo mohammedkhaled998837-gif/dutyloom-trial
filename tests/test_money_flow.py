@@ -222,8 +222,11 @@ class TestBonds:
             "--valid-until",
             "2027-01-01T00:00:00Z",
         )
-        cli("bond", "defer", "--bond", "BOND-1", "--declaration", "DECL-1", "--amount", "1000")
-        result = cli("bond", "settle", "--bond", "BOND-1", "--amount", "1000")
+        # Only $889.83 is duty. Draw that amount and settle all of it.
+        draw = cli("bond", "defer", "--bond", "BOND-1", "--declaration", "DECL-1", "--amount", "889.83")
+        assert draw.code == 0
+        assert draw.payload["deferred"] == "$889.83"
+        result = cli("bond", "settle", "--bond", "BOND-1", "--amount", "889.83")
         assert result.first()["used"] == "$0.00"
 
     def test_transit_movement_round_trip(self, cli: Callable[..., CliResult], lodged: dict[str, str]) -> None:

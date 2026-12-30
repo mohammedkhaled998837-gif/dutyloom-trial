@@ -69,7 +69,7 @@ class BondBook:
             "UPDATE bonds SET limit_cents = ?, updated_at = ? WHERE id = ?",
             (limit.cents, format_instant(self.session.clock.now()), bond_id),
         )
-        return self.get_bond(bond_id)
+        return self._sync_usage(bond_id)
 
     def set_valid_until(self, bond_id: str, valid_until: datetime) -> Bond:
         """Move a bond's expiry; the caller has already decided the date is acceptable."""
@@ -122,28 +122,17 @@ class BondBook:
         old = self.get_bond(old_id)
         successor = self.get_bond(new_id)
         self.require_limit(successor.limit, old.used)
-        now = format_instant(self.session.clock.now())
         self.session.execute(
             "UPDATE bond_deferrals SET bond_id = ? WHERE bond_id = ? AND released_at IS NULL",
             (new_id, old_id),
         )
-        state = (
-            BondState.EXHAUSTED.value if old.used.cents == successor.limit.cents else BondState.ACTIVE.value
-        )
+        self.session.execute("UPDATE bonds SET renews_id = ? WHERE id = ?", (old_id, new_id))
         self.session.execute(
-            """
-            UPDATE bonds SET used_cents = ?, state = ?, renews_id = ?, updated_at = ?
-             WHERE id = ?
-            """,
-            (old.used.cents, state, old_id, now, new_id),
+            "UPDATE bonds SET state = ?, renewed_by_id = ? WHERE id = ?",
+            (BondState.CLOSED.value, new_id, old_id),
         )
-        self.session.execute(
-            """
-            UPDATE bonds SET used_cents = 0, state = ?, renewed_by_id = ?, updated_at = ?
-             WHERE id = ?
-            """,
-            (BondState.CLOSED.value, new_id, now, old_id),
-        )
+        self._sync_usage(old_id)
+        self._sync_usage(new_id)
         self.session.record(
             "bond",
             new_id,
@@ -205,6 +194,17 @@ class BondBook:
         The room is only traceable if the draw is written down with the declaration
         it belongs to; without that, a voided declaration keeps its draw for ever.
         """
+        current = self.get_bond(bond_id)
+        if amount.cents > current.available().cents:
+            raise DutyloomError(
+                ErrorCode.BOND_LIMIT_EXCEEDED,
+                "the bond does not have that much room left",
+                details={
+                    "bond_id": bond_id,
+                    "available_cents": current.available().cents,
+                    "requested_cents": amount.cents,
+                },
+            )
         deferral_id = self.session.ids.new(EntityPrefix.BOND)
         self.session.execute(
             """
@@ -225,6 +225,7 @@ class BondBook:
             "update",
             {"deferred_cents": amount.cents, "declaration_id": declaration_id},
         )
+        self._sync_usage(bond_id)
         return deferral_id
 
     def transfer_deferral(
@@ -297,14 +298,8 @@ class BondBook:
             )
             remaining = 0
             moved += 1
-        self.session.execute(
-            "UPDATE bonds SET used_cents = ?, updated_at = ? WHERE id = ?",
-            (max(0, source.used.cents - amount.cents), now, from_bond_id),
-        )
-        self.session.execute(
-            "UPDATE bonds SET used_cents = ?, updated_at = ? WHERE id = ?",
-            (target.used.cents + amount.cents, now, to_bond_id),
-        )
+        self._sync_usage(from_bond_id)
+        self._sync_usage(to_bond_id)
         self.session.record(
             "bond",
             from_bond_id,
@@ -400,90 +395,59 @@ class BondBook:
                 "UPDATE bond_deferrals SET released_at = ? WHERE id = ?",
                 (format_instant(self.session.clock.now()), text_of(row, "id")),
             )
-            self.release_bond(text_of(row, "bond_id"), amount)
+            bond_id = text_of(row, "bond_id")
+            updated = self._sync_usage(bond_id)
+            self.session.record(
+                "bond", bond_id, "update", {"released_cents": amount.cents, "used_cents": updated.used.cents}
+            )
             released = Money(released.cents + amount.cents)
         return released
 
-    def draw_on_bond(self, bond_id: str, amount: Money) -> Bond:
-        """Increase the used amount, refusing to cross the limit."""
+    def _sync_usage(self, bond_id: str) -> Bond:
+        """The open draws own usage. Only available capacity can change exhaustion."""
         current = self.get_bond(bond_id)
-        new_used = current.used.cents + amount.cents
-        if new_used > current.limit.cents:
-            raise DutyloomError(
-                ErrorCode.BOND_LIMIT_EXCEEDED,
-                "the bond does not have that much room left",
-                details={
-                    "bond_id": bond_id,
-                    "available_cents": current.available().cents,
-                    "requested_cents": amount.cents,
-                },
-            )
-        state = BondState.EXHAUSTED.value if new_used == current.limit.cents else current.state.value
-        touched = self.session.execute(
-            """
-            UPDATE bonds SET used_cents = ?, state = ?, updated_at = ?
-             WHERE id = ? AND used_cents = ?
-            """,
-            (
-                new_used,
-                state,
-                format_instant(self.session.clock.now()),
-                bond_id,
-                current.used.cents,
-            ),
-        )
-        if touched != 1:
-            raise DutyloomError(
-                ErrorCode.BOND_LIMIT_EXCEEDED,
-                "bond was drawn concurrently; retry",
-                details={"bond_id": bond_id},
-            )
-        self.session.record("bond", bond_id, "update", {"drawn_cents": amount.cents, "used_cents": new_used})
-        return self.get_bond(bond_id)
-
-    def release_deferral_amount(self, bond_id: str, amount: Money) -> int:
-        """Release the oldest open draws on a bond, up to the amount settled.
-
-        The room and the record of who was holding it are two halves of the same fact: a settle
-        that gave the limit back but left every draw open would leave the ageing report claiming
-        money that the bond no longer carries. Draws are released oldest first, and a settle
-        larger than the open draws releases what is there.
-        """
-        remaining = amount.cents
-        released = 0
-        rows = self.session.query(
-            "SELECT id, amount_cents FROM bond_deferrals WHERE bond_id = ? AND released_at IS NULL "
-            "ORDER BY created_at",
-            (bond_id,),
-        )
-        now = format_instant(self.session.clock.now())
-        for row in rows:
-            if remaining <= 0:
-                break
-            draw = int(row["amount_cents"])
-            if draw > remaining:
-                break
-            self.session.execute(
-                "UPDATE bond_deferrals SET released_at = ? WHERE id = ?", (now, text_of(row, "id"))
-            )
-            remaining -= draw
-            released += 1
-        return released
-
-    def release_bond(self, bond_id: str, amount: Money) -> Bond:
-        """Give back room on a bond when the deferred duty is settled."""
-        current = self.get_bond(bond_id)
-        new_used = max(0, current.used.cents - amount.cents)
-        state = BondState.ACTIVE.value if new_used < current.limit.cents else current.state.value
+        used = self.deferred_under(bond_id)
+        state = current.state
+        if state in (BondState.ACTIVE, BondState.EXHAUSTED):
+            state = BondState.EXHAUSTED if used >= current.limit.cents else BondState.ACTIVE
         self.session.execute(
             "UPDATE bonds SET used_cents = ?, state = ?, updated_at = ? WHERE id = ?",
-            (new_used, state, format_instant(self.session.clock.now()), bond_id),
+            (used, state.value, format_instant(self.session.clock.now()), bond_id),
         )
-        self.session.record(
-            "bond", bond_id, "update", {"released_cents": amount.cents, "used_cents": new_used}
-        )
-        self.release_deferral_amount(bond_id, amount)
         return self.get_bond(bond_id)
+
+    def release_bond(self, bond_id: str, amount: Money, *, at: datetime | None = None) -> Bond:
+        """Settle oldest draws first, leaving a partial draw open for its remainder."""
+        current = self.get_bond(bond_id)
+        if current.state is BondState.CLOSED:
+            raise DutyloomError(ErrorCode.CONFLICT, "a closed bond cannot be settled")
+        if not 0 < amount.cents <= self.deferred_under(bond_id):
+            raise DutyloomError(ErrorCode.INVALID_MONEY, "settle a positive amount within the open draws")
+        remaining = amount.cents
+        instant = at or self.session.clock.now()
+        self.session.require_occurred(instant)
+        now = format_instant(instant)
+        for row in self.session.query(
+            "SELECT id, amount_cents FROM bond_deferrals WHERE bond_id = ? AND released_at IS NULL "
+            "ORDER BY created_at, rowid",
+            (bond_id,),
+        ):
+            draw = int(row["amount_cents"])
+            if draw > remaining:
+                self.session.execute(
+                    "UPDATE bond_deferrals SET amount_cents = ? WHERE id = ?",
+                    (draw - remaining, row["id"]),
+                )
+                break
+            self.session.execute("UPDATE bond_deferrals SET released_at = ? WHERE id = ?", (now, row["id"]))
+            remaining -= draw
+            if remaining == 0:
+                break
+        updated = self._sync_usage(bond_id)
+        self.session.record(
+            "bond", bond_id, "update", {"released_cents": amount.cents, "used_cents": updated.used.cents}
+        )
+        return updated
 
     def close_bond(self, bond_id: str, reason: str) -> Bond:
         """Close a facility the broker is done with, recording why."""

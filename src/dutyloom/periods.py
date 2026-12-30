@@ -9,9 +9,9 @@ period type here is closed at both ends and says so explicitly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 
-from dutyloom.clock import UTC, format_instant, parse_day
+from dutyloom.clock import UTC, day_window, format_instant, parse_day
 from dutyloom.errors import DutyloomError, ErrorCode
 
 
@@ -128,11 +128,11 @@ class DayWindow:
 
     @property
     def starts_at(self) -> datetime:
-        return datetime.combine(self.day, time.min, tzinfo=self.tz)
+        return day_window(self.day, self.tz)[0].astimezone(self.tz)
 
     @property
     def ends_at(self) -> datetime:
-        return datetime.combine(self.day + timedelta(days=1), time.min, tzinfo=self.tz)
+        return day_window(self.day, self.tz)[1].astimezone(self.tz)
 
     @property
     def label(self) -> str:

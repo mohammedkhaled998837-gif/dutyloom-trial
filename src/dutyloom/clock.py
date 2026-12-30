@@ -14,6 +14,7 @@ from typing import Final, Protocol, runtime_checkable
 from dutyloom.errors import DutyloomError, ErrorCode
 
 UTC: Final = timezone.utc
+FIRST_INSTANT: Final = datetime.min.replace(tzinfo=UTC)
 
 
 @runtime_checkable
@@ -90,6 +91,12 @@ def elapsed_days(start: datetime, end: datetime, tz: tzinfo = UTC) -> int:
     return max(0, (day_of(end, tz) - day_of(start, tz)).days)
 
 
+def month_key(instant: datetime, tz: tzinfo = UTC) -> str:
+    """The month containing this instant on the desk's calendar."""
+    day = day_of(instant, tz)
+    return f"{day.year:04d}-{day.month:02d}"
+
+
 def day_window(day: date, tz: tzinfo = UTC) -> tuple[datetime, datetime]:
     """The instants that bound a calendar day: its first moment, and the next day's first.
 
@@ -102,14 +109,21 @@ def day_window(day: date, tz: tzinfo = UTC) -> tuple[datetime, datetime]:
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
-def start_of_day(day: date) -> datetime:
-    """Midnight UTC of the given date; hire windows are stored in UTC."""
-    return datetime.combine(day, time.min, tzinfo=UTC)
+def parse_bound(text: str, tz: tzinfo, *, upper: bool = False) -> datetime:
+    """A typed date includes that desk day. An explicit instant is already a boundary."""
+    if len(text.strip()) == 10:
+        return day_window(parse_day(text), tz)[int(upper)]
+    return parse_instant(text)
 
 
-def end_of_day(day: date) -> datetime:
-    """The last instant of the given date in UTC terms."""
-    return datetime.combine(day, time.max, tzinfo=UTC)
+def start_of_day(day: date, tz: tzinfo = UTC) -> datetime:
+    """Inclusive lower bound for a desk day."""
+    return day_window(day, tz)[0]
+
+
+def end_of_day(day: date, tz: tzinfo = UTC) -> datetime:
+    """Exclusive upper bound for a desk day."""
+    return day_window(day, tz)[1]
 
 
 def parse_instant(text: str) -> datetime:

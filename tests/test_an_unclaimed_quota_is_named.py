@@ -83,7 +83,7 @@ def _quota_and_line(cli: Callable[..., CliResult]) -> dict[str, Any]:
         "DE",
     )
     assert added.code == 0, added.text
-    lodged = cli("declaration", "lodge", "--declaration", "DECL-Q", "--lodged-at", "2026-03-05T10:00:00Z")
+    lodged = cli("declaration", "lodge", "--declaration", "DECL-Q", "--lodged-at", "2026-03-02T10:00:00Z")
     assert lodged.code == 0, lodged.text
     assert lodged.payload is not None
     return lodged.payload

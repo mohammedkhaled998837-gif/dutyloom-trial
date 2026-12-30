@@ -18,11 +18,11 @@ from tests.factories import Factories
     ("paid", "refunded", "written_off", "voided", "expected"),
     [
         (0, 0, 0, False, 1000),
-        (200, 100, 0, False, 700),
+        (200, 100, 0, False, 800),
         (200, 0, 300, False, 500),
-        (200, 100, 300, False, 400),
-        (200, 100, 700, False, 0),
-        (900, 200, 0, False, 0),
+        (200, 100, 300, False, 500),
+        (200, 100, 700, False, 100),
+        (900, 200, 0, False, 100),
         (200, 100, 300, True, 0),
     ],
 )

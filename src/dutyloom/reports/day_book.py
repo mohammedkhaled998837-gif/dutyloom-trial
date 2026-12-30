@@ -16,7 +16,6 @@ from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.errors import DutyloomError, ErrorCode
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 from dutyloom.periods import DayWindow
 
@@ -272,7 +271,7 @@ def build_range_by_trader(repos: Repos, window: DayWindow, days: int) -> DayMatr
     return DayMatrix(window=window, rows=tuple(rows))
 
 
-def build_by_trader(repos: Repos, window: DayWindow) -> DayMatrix:
+def build_by_trader(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> DayMatrix:
     """The day, folded per trader.
 
     A trader with two declarations in one day is one line here, not two: the question the fold
@@ -281,10 +280,11 @@ def build_by_trader(repos: Repos, window: DayWindow) -> DayMatrix:
     codes: dict[str, str] = {}
     rows: list[TraderDay] = []
     for trader in repos.traders.every():
-        codes[trader.id] = trader.code
-    for trader_id, code in sorted(codes.items(), key=lambda pair: pair[1]):
+        if trader_id is None or trader.id == trader_id:
+            codes[trader.id] = trader.code
+    for owner, code in sorted(codes.items(), key=lambda pair: pair[1]):
         # cap:ok the day book takes no page: every trader's day is folded in full
-        book = build(repos, window, trader_id=trader_id)
+        book = build(repos, window, trader_id=owner)
         if (
             book.lodged.count == 0
             and book.assessed.count == 0
@@ -317,9 +317,9 @@ def build(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> D
     start, end = window.starts_at, window.ends_at
     lodged = repos.declarations.lodged_in_window(start=start, end=end, trader_id=trader_id)
     payments = repos.billing.payments_in_window(start=start, end=end, trader_id=trader_id)
-    received = [payment for payment in payments if payment.reversed_at is None]
-    refunds = repos.refunds.paid_in_window(start=start, end=end)
-    write_offs = repos.write_offs.in_window(start=start, end=end)
+    received = payments
+    refunds = repos.refunds.paid_in_window(start=start, end=end, trader_id=trader_id)
+    write_offs = repos.write_offs.in_window(start=start, end=end, trader_id=trader_id)
     charges = repos.assessments.created_in_window(start=start, end=end, trader_id=trader_id)
     consumed = [
         QuotaDay(
@@ -329,7 +329,7 @@ def build(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> D
             lines=row.lines,
             declarations=row.declarations,
         )
-        for row in repos.quotas.consumed_in_window(start=start, end=end)
+        for row in repos.quotas.consumed_in_window(start=start, end=end, trader_id=trader_id)
     ]
     by_heading = [
         HeadingDay(
@@ -338,9 +338,10 @@ def build(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> D
             lines=row.lines,
             declarations=row.declarations,
         )
-        for row in repos.assessments.duty_by_heading_in_window(start=start, end=end)
+        for row in repos.assessments.duty_by_heading_in_window(start=start, end=end, trader_id=trader_id)
     ]
-    outstanding = [balance_for(repos, assessment).outstanding for assessment in charges]
+    balances = repos.assessments.balances_before(end, trader_id)
+    outstanding = [balances.get(charge.id, Money.zero()) for charge in charges]
     return DayBook(
         window=window,
         lodged=DayCount(count=len(lodged), total=Money.zero()),

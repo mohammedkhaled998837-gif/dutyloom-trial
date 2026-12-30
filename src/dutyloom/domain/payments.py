@@ -97,12 +97,14 @@ class PaymentService:
                 notes=notes,
             )
         )
-        result = PaymentResult(payment=payment, unallocated=amount)
+        result = PaymentResult(payment=payment, unallocated=self.repos.billing.unallocated(payment.id))
         if auto_allocate:
-            self.allocate_all(result)
+            self.allocate_all(result, at_receipt=True)
         return result
 
-    def allocate_all(self, result: PaymentResult, *, max_amount: Money | None = None) -> PaymentResult:
+    def allocate_all(
+        self, result: PaymentResult, *, max_amount: Money | None = None, at_receipt: bool = False
+    ) -> PaymentResult:
         """Apply the payment's remaining money across the trader's open assessments."""
         outstanding = self.repos.assessments.outstanding(result.payment.trader_id)
         remaining = result.unallocated if max_amount is None else max_amount
@@ -113,7 +115,12 @@ class PaymentService:
             if due.cents <= 0:
                 continue
             applied = due if due.cents <= remaining.cents else remaining
-            self.repos.billing.allocate(result.payment.id, assessment.id, applied)
+            self.repos.billing.allocate(
+                result.payment.id,
+                assessment.id,
+                applied,
+                applied_at=result.payment.received_at if at_receipt else None,
+            )
             result.allocations.append(
                 AllocationOutcome(
                     assessment_id=assessment.id,
@@ -398,6 +405,11 @@ class PaymentService:
                     "a released declaration cannot be unpaid; amend it instead",
                     details={"declaration": declaration.number, "payment": payment.id},
                 )
+        unused = payment.amount.cents - sum(item.amount.cents for item in allocations)
+        if unused > self.repos.billing.unallocated(payment.id).cents:
+            raise DutyloomError(
+                ErrorCode.INVALID_TRANSITION, "this payment backs a refund and cannot be reversed"
+            )
         self.repos.billing.clear_allocations(payment.id)
         for allocation in allocations:
             assessment = self.repos.assessments.get(allocation.assessment_id)
@@ -414,8 +426,7 @@ class PaymentService:
         """What the charge still owes, read from the ledger of record.
 
         It used to subtract only the allocations, so money went onto a charge that had been
-        refunded or written off. A charge nobody owes takes no payment; a recovery has its own
-        command.
+        written off. Recoveries have their own command.
         """
         return balance_for(self.repos, assessment).outstanding
 

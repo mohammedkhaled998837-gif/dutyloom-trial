@@ -137,7 +137,9 @@ def build(
             ends_on=quota.period.end,
             open_now=quota.is_open_on(today) and quota.remaining().milli > 0,
         )
-        for quota in repos.quotas.all(QuotaFilter(state=QuotaState.OPEN, on_day=today, limit=None))
+        for quota in repos.quotas.all(
+            QuotaFilter(state=QuotaState.OPEN, on_day=today, limit=None, trader_id=trader_id)
+        )
     )
     licences = tuple(
         LicenceLine(

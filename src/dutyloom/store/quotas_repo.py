@@ -60,6 +60,33 @@ class QuotaFilter:
     # None means every quota: a program's remaining quantity is a total, not a page.
     limit: int | None = 50
     offset: int = 0
+    trader_id: str | None = None
+
+    def conditions(self) -> tuple[str, list[object]]:
+        """Count and list the same quotas, optionally for a trader's headings."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if self.trader_id is not None:
+            clauses.append(
+                "heading_id IN (SELECT dl.heading_id FROM declaration_lines dl "
+                "JOIN declarations d ON d.id = dl.declaration_id "
+                "WHERE d.trader_id = ? AND d.state <> 'void')"
+            )
+            params.append(self.trader_id)
+        if self.heading_id:
+            clauses.append("heading_id = ?")
+            params.append(self.heading_id)
+        if self.program_id:
+            clauses.append("program_id = ?")
+            params.append(self.program_id)
+        if self.state is not None:
+            clauses.append("state = ?")
+            params.append(self.state.value)
+        if self.on_day is not None:
+            clauses.append("period_start <= ? AND period_end >= ?")
+            params.extend([self.on_day.isoformat(), self.on_day.isoformat()])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return where, params
 
 
 class QuotasRepo:
@@ -176,39 +203,11 @@ class QuotasRepo:
         A listing cut to a page still has to say how many rows there are; counting them in
         Python would mean reading every row to print a number.
         """
-        clauses: list[str] = []
-        params: list[object] = []
-        if spec.heading_id:
-            clauses.append("heading_id = ?")
-            params.append(spec.heading_id)
-        if spec.program_id:
-            clauses.append("program_id = ?")
-            params.append(spec.program_id)
-        if spec.state is not None:
-            clauses.append("state = ?")
-            params.append(spec.state.value)
-        if spec.on_day is not None:
-            clauses.append("period_start <= ? AND period_end >= ?")
-            params.extend([spec.on_day.isoformat(), spec.on_day.isoformat()])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where, params = spec.conditions()
         return self.session.count(f"SELECT COUNT(*) FROM quotas {where}", tuple(params))
 
     def all(self, spec: QuotaFilter) -> list[Quota]:
-        clauses: list[str] = []
-        params: list[object] = []
-        if spec.heading_id:
-            clauses.append("heading_id = ?")
-            params.append(spec.heading_id)
-        if spec.program_id:
-            clauses.append("program_id = ?")
-            params.append(spec.program_id)
-        if spec.state is not None:
-            clauses.append("state = ?")
-            params.append(spec.state.value)
-        if spec.on_day is not None:
-            clauses.append("period_start <= ? AND period_end >= ?")
-            params.extend([spec.on_day.isoformat(), spec.on_day.isoformat()])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where, params = spec.conditions()
         tail, tail_params = limit_tail(spec.limit, spec.offset)
         rows = self.session.query(
             f"SELECT {_COLUMNS} FROM quotas {where} ORDER BY period_start DESC {tail}",
@@ -250,7 +249,9 @@ class QuotasRepo:
         )
         return [dict(row) for row in rows]
 
-    def consumed_in_window(self, *, start: datetime, end: datetime) -> list[QuotaConsumption]:
+    def consumed_in_window(
+        self, *, start: datetime, end: datetime, trader_id: str | None = None
+    ) -> list[QuotaConsumption]:
         """What each quota gave up between two instants, per heading, biggest first.
 
         The day book asks how much room the desk spent today, and the answer is not the quota's used
@@ -273,11 +274,12 @@ class QuotasRepo:
              WHERE al.quota_id IS NOT NULL
                AND a.created_at >= ?
                AND a.created_at < ?
-               AND a.superseded_by IS NULL
+               AND a.superseded_by IS NULL AND a.state = 'final'
+               AND (? IS NULL OR a.declaration_id IN (SELECT id FROM declarations WHERE trader_id = ?))
              GROUP BY q.id, h.code
              ORDER BY quantity_milli DESC, heading
             """,
-            (format_instant(start), format_instant(end)),
+            (format_instant(start), format_instant(end), trader_id, trader_id),
         )
         return [
             QuotaConsumption(

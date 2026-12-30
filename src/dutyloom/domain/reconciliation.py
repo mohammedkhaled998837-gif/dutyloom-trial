@@ -22,11 +22,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from enum import Enum
 from typing import Final
 
-from dutyloom.clock import UTC, day_of
+from dutyloom.clock import day_of, day_window
 from dutyloom.domain.context import Repos
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
@@ -181,10 +181,9 @@ class Reconciler:
             return ReconciliationResult(matches=[], tolerance_days=tolerance_days)
         first = min(line.value_date for line in lines)
         last = max(line.value_date for line in lines)
-        window_start = datetime.combine(
-            first - timedelta(days=tolerance_days), datetime.min.time(), tzinfo=UTC
-        )
-        window_end = datetime.combine(last + timedelta(days=tolerance_days), datetime.max.time(), tzinfo=UTC)
+        tz = self.repos.session.timezone
+        window_start = day_window(first - timedelta(days=tolerance_days), tz)[0]
+        window_end = day_window(last + timedelta(days=tolerance_days), tz)[1]
         payments = self.repos.billing.payments_in_window(
             start=window_start, end=window_end, trader_id=trader.id, limit=MAX_WINDOW_PAYMENTS
         )

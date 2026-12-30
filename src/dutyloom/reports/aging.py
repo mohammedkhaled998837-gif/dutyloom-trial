@@ -46,7 +46,7 @@ class OutstandingRow:
 
     @property
     def balance(self) -> Money:
-        settled = self.paid + self.refunded + self.written_off
+        settled = self.paid + self.written_off
         return outstanding_cents(self.total, settled, voided=self.voided)
 
     def to_dict(self) -> dict[str, Any]:

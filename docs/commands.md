@@ -898,6 +898,12 @@ puts March's declaration in December: that month then reports the money as colle
 without the charge it was collected against. The assessment carries the same instant,
 so the charge and the lodgement never disagree.
 
+Lodgement uses the exchange rate in force at that instant, including on a backdated file.
+If the draft used another rate, the notice names both rates. Without an effective rate,
+lodgement is refused. The dry run uses the same instant without changing the draft.
+Recorded events may be dated through today on the desk calendar. For report windows,
+an explicit ending instant is excluded. An ending date includes that entire local day.
+
 
 ### `dutyloom declaration assess`
 
@@ -1248,12 +1254,11 @@ allocation the assessment refuses.
 
 ### `dutyloom payment credit-refund`
 
-Give back money the broker is holding that no charge ever claimed - the difference a
-downward amendment left on the account. It is not a refund claim: a claim says a charge
-was wrong and gives money back against it, while this hands back money that never
-settled anything. The amount cannot exceed what is being held, the reason is required,
-and the payment out appears on the statement as its own `credit_refund` line and in the
-month's cash as `credit_refunded`.
+Return spare money on a trader's account and record a reason. A payment can settle
+only the part still available after allocations, paid claims, credit refunds and
+reservations for pending claims. A return uses the oldest available money first.
+A credit refund appears as `credit_refund` on the statement and as
+`credit_refunded` in the month's cash.
 
 `--dry-run` gives the money back and rolls it back.
 
@@ -1473,11 +1478,12 @@ Exit: 0 deferred; 2 limit or expiry.
 
 ### `dutyloom bond settle`
 
-Release room on a bond.
+Settle a positive amount up to the open draws. Settlement takes the oldest draw
+first and leaves any unused part open. A closed bond refuses settlement.
 
-`--dry-run` releases the room and rolls it back.
+`--dry-run` reports the resulting usage and rolls it back.
 
-Exit: 0 changed.
+Exit: 0 settled, 2 for an invalid amount or a closed bond.
 
 ### `dutyloom bond transit-open`
 
@@ -1489,7 +1495,8 @@ Exit: 0 created; 2 bond unusable.
 
 ### `dutyloom bond transit-close`
 
-Close a bonded movement.
+Close a movement by its deadline. Once that instant passes, closing is refused
+even before the sweep records the lapse.
 
 `--dry-run` closes it and rolls it back.
 
@@ -1883,7 +1890,8 @@ Exit: 0 read.
 
 ### `dutyloom report revenue`
 
-Duty, tax and fees by month.
+Duty, tax and fees by month, using the assessment in force at each month end.
+A later void or amendment leaves earlier months unchanged.
 
 Exit: 0 answered.
 
@@ -1974,9 +1982,8 @@ $ dutyloom report duty-by-trader --since 2026-01-01T00:00:00Z
 
 Charged, collected and outstanding per trader over a window, the one owing most first. Duty by
 heading says where the money came from and duty by month says when it came; this answers what
-a broker is asked on the phone. Every figure comes from the rules the statement uses - the
-assessment total, the payments that stayed, the balance rule - so a row cannot disagree with
-the statement behind it.
+a broker is asked on the phone. Collection is gross receipts in that window. A reversal
+is shown on its own date in the cash and collections reports.
 
 A trader charged in the window appears even after paying in full, because "nothing left" is
 the answer somebody is looking for; a payment with no charge in the same window does not
@@ -2047,9 +2054,8 @@ Exit: 0 read; the report reads even when nothing was lodged in the window.
 
 Charged, collected and still outstanding month by month, ending at `--month` (default: this
 month) and running `--months` back (default twelve), for one trader or the whole book. Each
-row reads the same rules as every other report - the charge is the assessment total, the
-collection is the payments that stayed, the outstanding is the balance rule - so a month
-here cannot disagree with its own close. `collected_share` is how much of the month's charge
+row shows charges and gross receipts in that month, with the balance on those charges
+at month end. `collected_share` is how much of the month's charge
 came in during the month.
 
 Exit: 0 read; 2 a month that does not parse, a count below one, or an unknown trader.
@@ -2111,19 +2117,28 @@ Exit: 0 imported; 2 bad file or row.
 
 ### `dutyloom data export-declarations`
 
-Export declarations to CSV.
+Export declarations with freight, insurance, other costs and notes. To recreate
+charges, load the same reference data, then import declarations as drafts and
+import their lines. Lodge with the original instant to use the original rates.
 
 Exit: 0 written.
 
 ### `dutyloom data export-lines`
 
-Export assessed lines to CSV.
+Export assessed lines with the input quantity, unit price, preference, certificate
+and licence. Run `data import-lines` for each target declaration. If a file contains
+several declarations, only lines for the selected number are read.
 
 Exit: 0 written.
 
 ### `dutyloom data export-payments`
 
-Export payments to CSV.
+Export payments with the allocated amount and any reversal date and reason.
+`data import-payments` reads this format, recognizes `trader_code` and applies up to
+the exported allocation against open charges. It preserves returned receipts.
+Within a Dutyloom export, distinct receipt IDs distinguish equal cash payments on
+the same day. Repeated IDs and receipts already in the destination are refused.
+Use a backup to preserve exact allocation links and the full audit trail.
 
 Exit: 0 written.
 
@@ -2240,7 +2255,8 @@ Exit: 0 written; 2 the path cannot be written.
 
 ### `dutyloom data backup`
 
-Write a checksummed backup.
+Give the destination filename, for example `dutyloom data backup backups/desk.db`.
+Run `dutyloom data verify backups/desk.db` against the same file.
 
 Exit: 0 written; 2 failed.
 
@@ -2799,8 +2815,8 @@ payments returned, and what is still owed at the end of the month, plus `written
 `recovered` - what the month gave up on and what came back for older debts. A close that
 leaves them out reads as a month where nothing was decided.
 
-A reversed payment is never counted as collection, and a superseded assessment is never
-counted twice.
+A receipt counts in the month it arrived. A return counts in the month it was reversed.
+A superseded assessment is never counted twice.
 
 Exit: 0 answered; 2 a malformed month or unknown trader.
 
@@ -3061,26 +3077,13 @@ Exit: 0 read.
 
 One page for the end of a period: how much was charged, how much came in, how much went
 back out as refunds and credit, how much was abandoned, and the position at the end.
-`--since` and `--until` bound the movements; the closing figures are always the position
-now.
+The window includes its start and excludes its end. A date alone for `--until`
+includes that whole desk day. The closing position includes all earlier movements,
+even those before `--since`. Closing equals outstanding duty less the credit held.
 
-The closing number is not the movements added up and hoped over: it is read from the same
-rules every other report reads - outstanding duty less the credit held - and a test holds
-the two against each other, which is what makes this a reconciliation and not another
-total.
-
-Two rules decide how the movement lines are read, so a reader adding them up by hand gets the
-same closing figure the report does:
-
-- A reversed payment is not a receipt. It is left out of `received` entirely and appears once,
-  as its own `reversed` line, dated by the day it was reversed rather than the day it arrived.
-  Adding `received` and subtracting `reversed` is therefore correct; adding the payment and then
-  its reversal as two receipts is not.
-- A refund counts on the day it was paid, not the day it was claimed, and a claim still open is
-  not a movement at all: the money has not left the account.
-- A credit refund - money handed back that no charge ever covered - moves the balance towards
-  zero. It is not a receipt: recording it as one doubled the balance, so a trader holding a
-  hundred who was given it back read as owed two hundred.
+- A receipt counts on its bank date. A reversal counts separately when it happens.
+- A paid claim and a credit refund each reduce the money held for the trader.
+- A recovery reinstates the recovered debt as the new receipt pays it.
 
 Exit: 0 read; 2 an instant that does not parse.
 
@@ -3457,10 +3460,9 @@ accrued and a flag saying why, rather than dropped - a report that hid them woul
 decision look like a missing declaration. `--ignore-decisions` shows the figure those
 decisions are holding back.
 
-The basis is stated in the output (`balance_today`): payments are applied oldest charge
-first, so a balance at a past date cannot be recovered from the allocation rows without
-inventing an ordering the ledger never recorded. The month's addition is therefore computed
-on today's balance, and the report says so instead of leaving it to be assumed.
+The basis is `balance_at_close`. Both endpoints use the principal at the close of
+the month, or through today for this month. A later payment or reversal belongs to
+its own month. A month that has not begun has no elapsed days and accrues zero.
 
 Options: `--month YYYY-MM` (required), `--trader CODE`, `--ignore-decisions`.
 
@@ -3502,10 +3504,9 @@ how many declarations were voided and what duty left with them, how many were am
 movement, how many are on hold and what is stuck behind them, how many items are on the desk's
 list, and how many drawback windows are closing.
 
-Every figure is borrowed from the report that owns it, called with the same month, so the digest
-can never disagree with the page it came from - the tests hold the charge against `duty-by-month`
-and the collection against `collections`. The exception and drawback counts are today's lists
-rather than monthly ones, and the field names say so.
+Voids and amendments count in their own month. Held amounts and closing drawback
+windows use the position at that close. The exceptions queue is live and has no saved
+monthly snapshot. Its count is available for the current month and is `null` for others.
 
 Exit: 0 read; 2 a month that does not parse.
 
@@ -3579,7 +3580,9 @@ Whether this trader can lodge anything today: every bond with what is left on it
 and whether it is usable now, the open quotas and their remaining quantity, and the
 licences that still cover a heading with the days they have left. The verdict,
 `lodge_ready`, is true only when a bond that is active and in date still has
-headroom. `--trader` narrows bonds and licences to one trader.
+headroom. `--trader` shows that trader's bonds, licences and quotas for headings
+on their non-void declarations. A shared quota shows the quantity still available
+to the desk after all traders' draws.
 
 Exit: 0 answered; 2 an unknown trader.
 

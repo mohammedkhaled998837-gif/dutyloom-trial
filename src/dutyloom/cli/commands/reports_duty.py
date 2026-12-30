@@ -11,8 +11,8 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.commands.reports import reports_group
-from dutyloom.cli.common import app_of, emit_payload, require_limit, require_trader
-from dutyloom.clock import parse_instant
+from dutyloom.cli.common import WINDOW_END_HELP, app_of, emit_payload, require_limit, require_trader
+from dutyloom.clock import parse_bound
 from dutyloom.reports import (
     duty_by_declaration,
     duty_by_heading,
@@ -49,7 +49,7 @@ def report_heading_trend(ctx: click.Context, heading_code: str, month_text: str 
         window = (
             MonthWindow.parse(month_text, tz=app.settings.tz())
             if month_text
-            else heading_trend.current_window(repos.today())
+            else MonthWindow(repos.today().year, repos.today().month, tz=repos.session.timezone)
         )
         report = heading_trend.build(repos, heading_code, window, months=months)
     return emit_payload(ctx, report.to_dict(), title="heading trend")
@@ -57,7 +57,7 @@ def report_heading_trend(ctx: click.Context, heading_code: str, month_text: str 
 
 @reports_group.command("duty-by-trader")
 @click.option("--since", "since_text", default=None, help="Assessed on or after this instant.")
-@click.option("--until", "until_text", default=None, help="Assessed on or before this instant.")
+@click.option("--until", "until_text", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=100, show_default=True, help="How many traders to list.")
 @click.pass_context
 def report_duty_by_trader(
@@ -69,8 +69,8 @@ def report_duty_by_trader(
     with app.read() as repos:
         report = duty_by_trader.build(
             repos,
-            since=parse_instant(since_text) if since_text else None,
-            until=parse_instant(until_text) if until_text else None,
+            since=parse_bound(since_text, repos.session.timezone) if since_text else None,
+            until=parse_bound(until_text, repos.session.timezone, upper=True) if until_text else None,
             limit=limit,
         )
     return emit_payload(ctx, report.to_dict(), title="duty by trader")
@@ -120,7 +120,7 @@ def report_duty_by_declaration(ctx: click.Context, limit: int, trader_code: str 
 
 @reports_group.command("duty-by-heading")
 @click.option("--since", default=None, help="ISO-8601 instant; defaults to all time.")
-@click.option("--until", default=None, help="ISO-8601 instant; defaults to all time.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=100, show_default=True)
 @click.pass_context
 def report_duty_by_heading(ctx: click.Context, since: str | None, until: str | None, limit: int) -> int:
@@ -129,8 +129,8 @@ def report_duty_by_heading(ctx: click.Context, since: str | None, until: str | N
     with app.read() as repos:
         report = duty_by_heading.build(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
             limit=limit,
         )
     return emit_payload(ctx, report.to_dict(), title="duty by heading")
@@ -183,7 +183,7 @@ def report_quota_utilization(ctx: click.Context, limit: int, closing_only: bool)
 
 @reports_group.command("duty-by-origin")
 @click.option("--since", default=None, help="ISO-8601 instant to start from.")
-@click.option("--until", default=None, help="ISO-8601 instant to stop at.")
+@click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.option("--limit", type=int, default=100, show_default=True)
 @click.pass_context
 def report_duty_by_origin(ctx: click.Context, since: str | None, until: str | None, limit: int) -> int:
@@ -192,8 +192,8 @@ def report_duty_by_origin(ctx: click.Context, since: str | None, until: str | No
     with app.read() as repos:
         report = duty_by_origin.build(
             repos,
-            since=parse_instant(since) if since else None,
-            until=parse_instant(until) if until else None,
+            since=parse_bound(since, repos.session.timezone) if since else None,
+            until=parse_bound(until, repos.session.timezone, upper=True) if until else None,
             limit=limit,
         )
     return emit_payload(ctx, report.to_dict(), title="duty by origin")
@@ -214,7 +214,7 @@ def report_duty_by_month(
         window = (
             MonthWindow.parse(month_text, tz=app.settings.tz())
             if month_text
-            else duty_by_month.current_window(repos.today())
+            else MonthWindow(repos.today().year, repos.today().month, tz=repos.session.timezone)
         )
         trend = duty_by_month.build(repos, window, months=months, trader_id=trader_id)
     payload = trend.to_dict()

@@ -97,7 +97,7 @@ class TestTrialBalance:
         assert payload["outstanding"] == aging["total_outstanding"]
         assert payload["credit"] == credit["total_credit"]
 
-    def test_a_window_bounds_the_movements_but_not_the_position(
+    def test_a_window_bounds_movements_and_the_closing_position(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
         payload = _json(
@@ -111,7 +111,9 @@ class TestTrialBalance:
             )
         )
         assert _movement(payload, "charges")["count"] == 0
-        assert payload["outstanding"] == lodged["total"]
+        # The 2020 book cannot contain a charge lodged years later.
+        assert payload["outstanding"] == payload["closing"] == "$0.00"
+        assert _json(cli("report", "trial-balance"))["outstanding"] == lodged["total"]
 
     def test_an_instant_that_does_not_parse_is_refused(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]

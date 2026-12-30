@@ -18,9 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import format_instant
+from dutyloom.clock import FIRST_INSTANT, format_instant
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
 from dutyloom.money import Money
 from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
@@ -86,7 +85,9 @@ class LeaderboardReport:
         }
 
 
-def _figures(repos: Repos, declarations: list[Declaration]) -> tuple[int, Money, Money]:
+def _figures(
+    declarations: list[Declaration], figures: dict[str, tuple[Money, Money]]
+) -> tuple[int, Money, Money]:
     """One trader's lodged count, duty assessed and what is still owed."""
     lodged = 0
     duty = Money.zero()
@@ -99,11 +100,10 @@ def _figures(repos: Repos, declarations: list[Declaration]) -> tuple[int, Money,
             DeclarationState.RELEASED,
         }:
             lodged += 1
-        assessment = repos.assessments.current_for_declaration(declaration.id)
-        if assessment is None:
-            continue
-        duty = duty + assessment.total
-        outstanding = outstanding + balance_for(repos, assessment).outstanding
+        if declaration.id in figures:
+            total, due = figures[declaration.id]
+            duty += total
+            outstanding += due
     return lodged, duty, outstanding
 
 
@@ -139,6 +139,12 @@ def build(
         raise ValueError(f"unknown ranking: {ranking}")
     start = since
     end = until
+    stop = until or repos.session.tomorrow()
+    balances = repos.assessments.balances_before(stop)
+    figures = {
+        a.declaration_id: (a.total, balances[a.id])
+        for a in repos.assessments.finalised_in_window(start=FIRST_INSTANT, end=stop)
+    }
     rows: list[RankedTrader] = []
     for trader in repos.traders.all(TraderFilter(limit=None)):
         declarations = repos.declarations.all(DeclarationFilter(trader_id=trader.id, limit=None))
@@ -147,11 +153,13 @@ def build(
                 declaration
                 for declaration in declarations
                 if (start is None or declaration.created_at >= start)
-                and (end is None or declaration.created_at <= end)
+                and (end is None or declaration.created_at < end)
             ]
         if not declarations:
             continue
-        lodged, duty, outstanding = _figures(repos, declarations)
+        lodged, duty, outstanding = _figures(
+            [repos.declarations.before(d, end) for d in declarations], figures
+        )
         rows.append(
             RankedTrader(
                 position=0,

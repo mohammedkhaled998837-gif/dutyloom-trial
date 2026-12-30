@@ -19,7 +19,6 @@ from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.periods import require_trend_months
 from dutyloom.reports.month_close import MonthWindow
-from dutyloom.store.audit_repo import AuditFilter
 
 
 @dataclass(frozen=True)
@@ -77,11 +76,9 @@ class BadDebtTrend:
 
 
 def _recoveries(repos: Repos, window: MonthWindow) -> list[tuple[str, Money]]:
-    events = repos.audit.all(AuditFilter(entity="write_off", since=window.starts_at, limit=None))
+    events = repos.audit.recoveries(window.starts_at, window.ends_at)
     found: list[tuple[str, Money]] = []
     for event in events:
-        if event.action != "recover" or event.at > window.ends_at:
-            continue
         amount = event.payload.get("amount_cents")
         if isinstance(amount, int):
             found.append((event.entity_id, Money(amount)))
@@ -105,7 +102,7 @@ def _month(repos: Repos, window: MonthWindow) -> BadDebtMonth:
 def _shift(window: MonthWindow, back: int) -> MonthWindow:
     """The month ``back`` months before this one, without touching its day."""
     index = (window.year * 12 + (window.month - 1)) - back
-    return MonthWindow(year=index // 12, month=index % 12 + 1)
+    return MonthWindow(year=index // 12, month=index % 12 + 1, tz=window.tz)
 
 
 def build(repos: Repos, window: MonthWindow, *, months: int = 6) -> BadDebtTrend:

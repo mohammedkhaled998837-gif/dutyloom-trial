@@ -15,14 +15,26 @@ from pathlib import Path
 from dutyloom.domain.context import Repos
 from dutyloom.domain.declarations import DeclarationService
 from dutyloom.domain.validation import require_code, require_description
-from dutyloom.errors import DutyloomError
+from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.io.csv_io import CsvRow, read_rows
 from dutyloom.money import Money
 from dutyloom.quantity import Quantity
 from dutyloom.spec.declarations import Declaration, DeclarationLine
 
 REQUIRED_COLUMNS = ("heading", "description", "quantity", "unit_price", "origin")
-OPTIONAL_COLUMNS = ("program", "certificate", "licence")
+OPTIONAL_COLUMNS = (
+    "program",
+    "certificate",
+    "licence",
+    "declaration",
+    "line_no",
+    "customs_value_usd",
+    "duty",
+    "tax",
+    "rule",
+    "rate",
+    "note",
+)
 
 
 @dataclass
@@ -69,6 +81,12 @@ def import_lines(repos: Repos, declaration_id: str, path: Path) -> LinesImport:
     rows = read_rows(path, required=REQUIRED_COLUMNS, optional=OPTIONAL_COLUMNS)
     service = DeclarationService(repos)
     declaration = repos.declarations.get(declaration_id)
+    # A whole-book export may span many declarations. Never combine their goods.
+    numbers = {row.optional("declaration") for row in rows}
+    if len(numbers) > 1:
+        rows = [row for row in rows if row.optional("declaration") == declaration.number]
+        if not rows:
+            raise DutyloomError(ErrorCode.IMPORT_ROW_INVALID, "no exported lines match this declaration")
     imported: list[DeclarationLine] = []
     for row in rows:
         values = parse_line(repos, row)

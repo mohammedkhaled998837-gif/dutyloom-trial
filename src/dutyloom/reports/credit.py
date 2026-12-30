@@ -96,10 +96,8 @@ def _line(repos: Repos, trader_id: str, now: datetime) -> CreditLine | None:
     trader = repos.traders.get(trader_id)
     oldest = 0
     counted = 0
-    for payment in repos.billing.payments(trader_id, limit=None):
-        left = repos.billing.unallocated(payment.id)
-        if left.cents <= 0:
-            continue
+    for row in repos.billing.unapplied_all(trader_id=trader_id, reserve_claims=False):
+        payment = repos.billing.get_payment(str(row["payment_id"]))
         counted += 1
         age = elapsed_days(payment.received_at, now, repos.session.timezone)
         oldest = max(oldest, age)

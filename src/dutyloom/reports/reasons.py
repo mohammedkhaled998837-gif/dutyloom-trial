@@ -77,7 +77,7 @@ class ReasonIndexReport:
 def _in_window(moment: datetime, since: datetime | None, until: datetime | None) -> bool:
     """Whether a moment falls inside an optional window."""
     after_start = since is None or moment >= since
-    before_end = until is None or moment <= until
+    before_end = until is None or moment < until
     return after_start and before_end
 
 
@@ -105,7 +105,7 @@ def collect(
         versions = repos.assessments.versions(declaration.id)
         found.append((VOIDS, declaration.void_reason, versions[-1].total if versions else Money.zero()))
 
-    written = repos.write_offs.in_window(start=since or FLOOR, end=until or repos.session.clock.now())
+    written = repos.write_offs.in_window(start=since or FLOOR, end=until or repos.session.tomorrow())
     for row in written:
         found.append((WRITE_OFFS, row.reason, row.amount))
 

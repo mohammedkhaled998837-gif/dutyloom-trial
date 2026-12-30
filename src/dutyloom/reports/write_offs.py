@@ -20,7 +20,6 @@ from typing import Any
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.reports.month_close import MonthWindow
-from dutyloom.store.audit_repo import AuditFilter
 
 RECOVERED_ACTION = "recover"
 BASIS_POINTS = 10_000
@@ -125,11 +124,9 @@ def _recoveries(repos: Repos, window: MonthWindow) -> list[tuple[str, str, Money
     A recovery has no table of its own: it is a movement recorded on the write-off it
     came against, and the audit trail is where that movement is dated.
     """
-    events = repos.audit.all(AuditFilter(entity="write_off", since=window.starts_at, limit=None))
+    events = repos.audit.recoveries(window.starts_at, window.ends_at)
     found: list[tuple[str, str, Money]] = []
     for event in events:
-        if event.action != RECOVERED_ACTION or event.at > window.ends_at:
-            continue
         amount = event.payload.get("amount_cents")
         if not isinstance(amount, int):
             continue

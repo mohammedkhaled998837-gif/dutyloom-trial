@@ -34,10 +34,10 @@ def register_report_day(group: click.Group) -> None:
                 if day_text
                 else DayWindow.today(repos.today(), tz=app.settings.tz())
             )
-            if by_trader:
-                matrix = day_book.build_by_trader(repos, window)
-                return emit_payload(ctx, matrix.to_dict(), title="day book by trader")
             trader_id = require_trader(repos, trader_code).id if trader_code else None
+            if by_trader:
+                matrix = day_book.build_by_trader(repos, window, trader_id=trader_id)
+                return emit_payload(ctx, matrix.to_dict(), title="day book by trader")
             report = day_book.build(repos, window, trader_id=trader_id)
         payload = report.to_dict()
         # The row is the same answer without the row list, so the table view and the JSON agree.

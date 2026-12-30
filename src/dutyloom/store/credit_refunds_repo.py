@@ -28,7 +28,9 @@ class CreditRefundsRepo:
         reference: str | None,
         paid_at: datetime,
         actor: str,
+        receipt_cents: dict[str, int] | None = None,
     ) -> CreditRefund:
+        self.session.require_occurred(paid_at)
         require_positive(amount, what="credit refund")
         refund_id = self.session.ids.new(EntityPrefix.CREDIT_REFUND)
         self.session.execute(
@@ -42,7 +44,12 @@ class CreditRefundsRepo:
             "credit_refund",
             refund_id,
             "create",
-            {"trader_id": trader_id, "amount_cents": amount.cents, "reason": reason},
+            {
+                "trader_id": trader_id,
+                "amount_cents": amount.cents,
+                "reason": reason,
+                **({"receipt_cents": receipt_cents} if receipt_cents else {}),
+            },
         )
         return self.get(refund_id)
 
@@ -68,10 +75,13 @@ class CreditRefundsRepo:
         )
         return int(row["cents"]) if row is not None else 0
 
-    def in_window(self, *, start: datetime, end: datetime) -> list[CreditRefund]:
+    def in_window(
+        self, *, start: datetime, end: datetime, trader_id: str | None = None
+    ) -> list[CreditRefund]:
         rows = self.session.query(
-            f"SELECT {_COLUMNS} FROM credit_refunds WHERE paid_at >= ? AND paid_at <= ? ORDER BY paid_at",
-            (format_instant(start), format_instant(end)),
+            f"SELECT {_COLUMNS} FROM credit_refunds WHERE paid_at >= ? AND paid_at < ? "
+            "AND (? IS NULL OR trader_id = ?) ORDER BY paid_at",
+            (format_instant(start), format_instant(end), trader_id, trader_id),
         )
         return [CreditRefund.from_row(row) for row in rows]
 

@@ -17,7 +17,6 @@ from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
-from dutyloom.store.audit_repo import AuditFilter
 
 
 @dataclass(frozen=True)
@@ -108,13 +107,9 @@ def by_trader(lines: tuple[RecoveryLine, ...] | list[RecoveryLine]) -> tuple[Tra
 
 def build(repos: Repos, *, since: datetime | None = None, until: datetime | None = None) -> RecoveryReport:
     """Every recovery in the window, with the debt it came back for."""
-    events = repos.audit.all(AuditFilter(entity="write_off", since=since, limit=None))
+    events = repos.audit.recoveries(since, until)
     lines: list[RecoveryLine] = []
     for event in events:
-        if event.action != "recover":
-            continue
-        if until is not None and event.at > until:
-            continue
         amount = event.payload.get("amount_cents")
         if not isinstance(amount, int):
             continue

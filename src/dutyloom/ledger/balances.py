@@ -2,12 +2,11 @@
 
 Money math that lives in six places drifts in six directions. The rules are:
 
-* what is owed is the assessment total, less what payments allocated to it, less
-  what refunds have already paid back;
+* what is owed is the assessment total, less allocations and active write-offs;
 * a voided declaration owes nothing, whatever the arithmetic says;
 * a reversed payment allocated nothing, because its allocations are removed when
   it is reversed;
-* nothing is ever negative - an overpayment is a refund claim, not a credit.
+* excess money stays as trader credit until allocated or returned.
 
 Every report that shows a balance calls :func:`balance_for` or reads the same SQL
 in :mod:`dutyloom.store.assessments_repo`, so two reports cannot disagree.
@@ -35,7 +34,7 @@ def outstanding_cents(total: Money, settled: Money, *, voided: bool = False) -> 
 
     This is the one arithmetic behind "what is owed". A payment allocator, a plan and a report
     that each subtracted only the payments disagreed with the ledger about a charge that had been
-    refunded or written off - and the allocator would put money on a charge nobody owes.
+    written off. Returning surplus cash does not settle any further duty.
     """
     if voided:
         return Money.zero()
@@ -55,7 +54,7 @@ class Balance:
     @property
     def settled(self) -> Money:
         """Everything that has reduced the total, in one number."""
-        return Money(self.paid.cents + self.refunded.cents + self.written_off.cents)
+        return Money(self.paid.cents + self.written_off.cents)
 
     @property
     def outstanding(self) -> Money:
@@ -101,6 +100,7 @@ def interest_for(
     due_on: date,
     as_of: date | None = None,
     respect_waiver: bool = True,
+    outstanding: Money | None = None,
 ) -> Money:
     """The interest a balance has run up by ``as_of``, at the configured rate.
 
@@ -120,7 +120,8 @@ def interest_for(
         return Money.zero()
     settings_rate = repos.settings.late_interest_rate()
     late = days_late(due_on=due_on, today=today, grace_days=repos.settings.late_grace_days())
-    outstanding = balance_for(repos, assessment).outstanding
+    if outstanding is None:
+        outstanding = balance_for(repos, assessment).outstanding
     return Money(late_interest_cents(outstanding.cents, rate_bp=settings_rate.basis_points, days_late=late))
 
 

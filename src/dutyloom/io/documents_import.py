@@ -88,7 +88,12 @@ def _row(repos: Repos, row: CsvRow) -> PlannedDocument:
 
 def read_batch(repos: Repos, path: Path) -> list[PlannedDocument]:
     """Read and check every row of the file without filing anything."""
-    rows = read_rows(path, required=REQUIRED_COLUMNS, optional=OPTIONAL_COLUMNS)
+    rows = read_rows(
+        path,
+        required=REQUIRED_COLUMNS,
+        optional=(*OPTIONAL_COLUMNS, "trader_code", "filed_at"),
+        aliases={"issued_on": "issued"},
+    )
     planned: list[PlannedDocument] = []
     seen: set[tuple[str, str, str]] = set()
     for row in rows:
