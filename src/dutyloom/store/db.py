@@ -100,7 +100,7 @@ class Session:
             self.execute(f"RELEASE {name}")
 
     def count(self, sql: str, params: Sequence[Any] = ()) -> int:
-        value = self.scalar(sql, params)
+        value: object = self.scalar(sql, params)
         if value is None:
             return 0
         if isinstance(value, bool) or not isinstance(value, int):
@@ -177,13 +177,17 @@ class Store:
                 "could not open the database",
                 details={"path": str(self.path), "error": str(exc)},
             ) from exc
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-        connection.execute("PRAGMA synchronous = NORMAL")
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            connection.execute("PRAGMA synchronous = NORMAL")
+            self.path.chmod(0o600)
+        except BaseException:
+            connection.close()
+            raise
         self._connection = connection
-        self.path.chmod(0o600)
         return connection
 
     def close(self) -> None:

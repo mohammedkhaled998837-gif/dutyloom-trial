@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,9 @@ from tests.conftest import PINNED_NOW
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> Store:
-    return Store(tmp_path / "test.db", clock=FixedClock(PINNED_NOW))
+def store(tmp_path: Path) -> Iterator[Store]:
+    with Store(tmp_path / "test.db", clock=FixedClock(PINNED_NOW)) as database:
+        yield database
 
 
 class TestMigrations:

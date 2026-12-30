@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,7 +73,7 @@ def create_backup(store: Store, target: Path, *, force: bool = False) -> BackupI
     target.parent.mkdir(parents=True, exist_ok=True)
     source = store.connect()
     try:
-        with sqlite3.connect(str(target)) as destination:
+        with closing(sqlite3.connect(str(target))) as destination:
             source.backup(destination)
     except sqlite3.Error as exc:
         raise DutyloomError(
@@ -143,8 +144,8 @@ def restore_backup(store: Store, source: Path) -> BackupInfo:
     store.close()
     try:
         with (
-            sqlite3.connect(f"file:{source}?mode=ro", uri=True) as origin,
-            sqlite3.connect(str(store.path)) as destination,
+            closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as origin,
+            closing(sqlite3.connect(str(store.path))) as destination,
         ):
             origin.backup(destination)
     except sqlite3.Error as exc:

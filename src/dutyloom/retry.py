@@ -63,7 +63,8 @@ class RetryPolicy:
                 "attempt numbers start at one",
                 details={"attempt": attempt},
             )
-        raw = min(self.base_delay * (2 ** (attempt - 1)), self.max_delay)
+        multiplier: int = 2 ** (attempt - 1)
+        raw = min(self.base_delay * multiplier, self.max_delay)
         if self.jitter_ratio == 0.0:
             return raw
         offset = (random_value - 0.5) * 2 * self.jitter_ratio

@@ -42,22 +42,19 @@ def test_health_counts_open_declarations(cli: Callable[..., CliResult], lodged: 
 
 
 def test_an_unmigrated_database_is_an_error(tmp_path: Path) -> None:
-    store = Store(tmp_path / "empty.db", clock=FixedClock(PINNED_NOW))
-    store.connect()
-    report = health.check(store)
+    with Store(tmp_path / "empty.db", clock=FixedClock(PINNED_NOW)) as store:
+        report = health.check(store)
     assert report.healthy is False
     assert any(finding.check == "schema" for finding in report.errors)
     assert any(finding.check == "tables" for finding in report.errors)
-    store.close()
 
 
 def test_a_migrated_database_passes_the_schema_check(tmp_path: Path) -> None:
-    store = Store(tmp_path / "ok.db", clock=FixedClock(PINNED_NOW))
-    apply_migrations(store)
-    report = health.check(store)
+    with Store(tmp_path / "ok.db", clock=FixedClock(PINNED_NOW)) as store:
+        apply_migrations(store)
+        report = health.check(store)
     assert report.healthy is True
     assert report.to_dict()["errors"] == 0
-    store.close()
 
 
 def test_a_bond_expiring_soon_is_a_warning(cli: Callable[..., CliResult], seeded: dict[str, str]) -> None:

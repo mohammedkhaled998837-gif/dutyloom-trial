@@ -39,7 +39,7 @@ def _missing(key: str) -> DutyloomError:
     )
 
 
-def _value(row: RowLike, key: str) -> Any:
+def _value(row: RowLike, key: str) -> object:
     try:
         return row[key]
     except (IndexError, KeyError) as exc:

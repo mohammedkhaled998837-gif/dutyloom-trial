@@ -40,7 +40,11 @@ class AppContext:
         store = self.store()
         # A schema change is the tool's own doing, not a person's, so it is recorded under
         # "system" when the run has no actor yet: refusing here would stop a plain read.
-        apply_migrations(store, actor=self.settings.actor or "system")
+        try:
+            apply_migrations(store, actor=self.settings.actor or "system")
+        except BaseException:
+            store.close()
+            raise
         return store
 
     def require_actor(self) -> str:

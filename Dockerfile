@@ -11,8 +11,9 @@ COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
 
 RUN pip install --no-cache-dir uv \
-    && uv sync --locked --no-dev --no-install-project \
-    && uv pip install --system --no-cache-dir --no-deps .
+    && uv sync --locked --no-dev --no-editable
+
+ENV PATH="/app/.venv/bin:${PATH}"
 
 RUN useradd --create-home --uid 10001 dutyloom \
     && mkdir -p /data \

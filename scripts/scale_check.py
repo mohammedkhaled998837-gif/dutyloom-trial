@@ -150,7 +150,7 @@ def _seed(run: Callable[..., Result]) -> None:
 
 
 def _sql(path: Path, query: str) -> int:
-    with sqlite3.connect(path) as connection:
+    with contextlib.closing(sqlite3.connect(path)) as connection:
         row = connection.execute(query).fetchone()
     return int(row[0]) if row else 0
 

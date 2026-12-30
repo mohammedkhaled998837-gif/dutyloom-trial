@@ -315,11 +315,7 @@ def repos(database: Path, clock: FixedClock) -> Iterator[Repos]:
     itself rather than a command: a plan's instalments, an allocation cap, a
     conditional write. It commits on exit, exactly as a command would.
     """
-    store = Store(database, clock=clock)
-    store.connect()
-    apply_migrations(store, actor="tester")
-    try:
+    with Store(database, clock=clock) as store:
+        apply_migrations(store, actor="tester")
         with store.transaction("tester") as session:
             yield Repos.of(session)
-    finally:
-        store.close()
