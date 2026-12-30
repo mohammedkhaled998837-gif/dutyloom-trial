@@ -72,10 +72,10 @@ def build(repos: Repos, *, limit: int | None = None) -> RevenueReport:
             amounts = parts[month_key(at, tz)]
             for version, sign in ((old, -1), (new, 1)):
                 if version:
-                    for i, value in enumerate(
+                    for i, part in enumerate(
                         (version.customs_value, version.duty, version.tax, version.fees)
                     ):
-                        amounts[i] += sign * value.cents
+                        amounts[i] += sign * part.cents
     rows = []
     for label in sorted(parts, reverse=True)[:limit]:
         window = MonthWindow.parse(label, tz=tz)

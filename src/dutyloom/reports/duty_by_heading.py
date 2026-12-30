@@ -103,8 +103,8 @@ def _changes(repos: Repos, since: datetime, until: datetime) -> list[HeadingTota
                         declarations.setdefault(code, set()).add(version.declaration_id)
                         lines[code] = lines.get(code, 0) + 1
                     totals = amounts.setdefault(code, [0, 0, 0])
-                    for i, value in enumerate((line.customs_value, line.duty, line.tax)):
-                        totals[i] += sign * value.cents
+                    for i, part in enumerate((line.customs_value, line.duty, line.tax)):
+                        totals[i] += sign * part.cents
     rows = []
     for code, (value, duty, tax) in amounts.items():
         heading = repos.tariff.find_by_code(code)
