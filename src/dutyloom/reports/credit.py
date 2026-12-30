@@ -19,6 +19,7 @@ from typing import Any
 from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
+from dutyloom.spec.common import text_of
 from dutyloom.store.traders_repo import TraderFilter
 
 BUCKETS: tuple[tuple[str, int, int | None], ...] = (
@@ -97,7 +98,7 @@ def _line(repos: Repos, trader_id: str, now: datetime) -> CreditLine | None:
     oldest = 0
     counted = 0
     for row in repos.billing.unapplied_all(trader_id=trader_id, reserve_claims=False):
-        payment = repos.billing.get_payment(str(row["payment_id"]))
+        payment = repos.billing.get_payment(text_of(row, "payment_id"))
         counted += 1
         age = elapsed_days(payment.received_at, now, repos.session.timezone)
         oldest = max(oldest, age)

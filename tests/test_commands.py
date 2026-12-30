@@ -529,7 +529,9 @@ class TestTraderLetter:
         assert payload is not None
         assert payload["reason"] == "overdue"
 
-    def test_interest_makes_the_reason_interest(self, lodged: dict[str, str], repos: Repos) -> None:
+    def test_interest_makes_the_reason_interest(
+        self, pinned: object, lodged: dict[str, str], repos: Repos
+    ) -> None:
         from dutyloom.rates import Rate
         from dutyloom.reports import letter
         from dutyloom.spec.enums import DeclarationState

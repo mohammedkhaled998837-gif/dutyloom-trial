@@ -14,7 +14,7 @@ from dutyloom.clock import format_instant, parse_instant
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
 from dutyloom.spec.billing import Payment
-from dutyloom.spec.common import int_of
+from dutyloom.spec.common import int_of, text_of
 from dutyloom.store.assessment_totals import ALLOCATIONS, IN_FORCE
 from dutyloom.store.db import Session
 from dutyloom.store.sql import like_pattern, limit_tail
@@ -68,7 +68,7 @@ class PaymentQueries:
         parts: dict[str, int] = {}
         for row in self.unapplied_all(trader_id=trader_id, except_claim=except_claim):
             taken = min(left, int_of(row, "unapplied_cents"))
-            parts[str(row["payment_id"])] = taken
+            parts[text_of(row, "payment_id")] = taken
             left -= taken
             if not left:
                 return parts

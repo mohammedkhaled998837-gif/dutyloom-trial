@@ -52,7 +52,7 @@ class TestExportDocuments:
         payload = _json(cli("data", "export-documents", str(path)))
         assert payload["rows"][0]["rows"] == 1
         text = path.read_text()
-        assert text.splitlines()[0] == "kind,reference,declaration,trader_code,issued_on,filed_at"
+        assert text.splitlines()[0] == "kind,reference,declaration,trader_code,issued_on,filed_at,notes"
         assert "invoice,INV-1,DECL-1,ACME,2026-03-01" in text
 
     def test_an_empty_book_writes_only_the_header(

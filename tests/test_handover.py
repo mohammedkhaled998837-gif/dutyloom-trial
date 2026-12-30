@@ -7,6 +7,7 @@ import re
 import shlex
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -157,7 +158,7 @@ def test_unlinked_returns_survive_reopening(
         (0,)
     ]
     # Original unlinked schema. 115 + 24 - 100 - 13 - 9 = 17 on the newer receipt.
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT count(*) FROM refund_claims WHERE state='paid'").fetchone() == (1,)
         assert db.execute("SELECT count(*) FROM credit_refunds").fetchone() == (1,)
     assert amounts(database, "SELECT max(version) FROM schema_migrations") == [(25,)]
@@ -241,7 +242,7 @@ def test_interest_before_month_starts(desk: Command) -> None:
 
 
 def amounts(database: Path, sql: str) -> list[tuple[Any, ...]]:
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db:
         return db.execute(sql).fetchall()
 
 
@@ -502,7 +503,7 @@ def test_event_dates_and_retry(
     record = f"payment record --trader FOX --amount 4 --method cash --reference NO --received-at {tomorrow}"
 
     def snapshot() -> list[str]:
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db:
             return list(db.iterdump())
 
     original = snapshot()

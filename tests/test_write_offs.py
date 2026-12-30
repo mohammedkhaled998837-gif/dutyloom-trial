@@ -385,8 +385,11 @@ class TestRestore:
     ) -> None:
         _write_off(cli, "100.00")
         assert cli("declaration", "restore", "--declaration", "DECL-1", "--reason", "raised twice").code == 0
-        kinds = [row["kind"] for row in _json(cli("report", "statement", "--trader", "ACME"))["rows"]]
-        assert "write_off" not in kinds
+        # Each decision stays on its own day, so a closed month never changes; together they are nothing.
+        statement = _json(cli("report", "statement", "--trader", "ACME"))
+        amounts = {row["kind"]: row["amount"] for row in statement["rows"]}
+        assert (amounts["write_off"], amounts["restore"]) == ("-$100.00", "$100.00")
+        assert statement["closing_balance"] == amounts["charge"]
         assert _json(cli("data", "invariants"))["holds"] is True
 
 
