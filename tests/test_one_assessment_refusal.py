@@ -19,7 +19,7 @@ class TestOneRefusal:
         root = Path(__file__).resolve().parents[1] / "src" / "dutyloom"
         sentence = "has no current assessment"
         holders = sorted(
-            str(path.relative_to(root))
+            path.relative_to(root).as_posix()
             for path in root.rglob("*.py")
             if sentence in path.read_text(encoding="utf-8")
         )

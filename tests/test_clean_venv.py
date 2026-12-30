@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import venv
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -33,9 +36,14 @@ class TestCommands:
         commands = check.install_commands(Path("/v/bin/python"))  # type: ignore[attr-defined]
         assert commands[0][-1] == "pip"
 
-    def test_the_suite_runs_with_the_fresh_interpreter(self) -> None:
-        command = check.suite_command(Path("/v/bin/python"))  # type: ignore[attr-defined]
-        assert command == ["/v/bin/python", "-m", "pytest", "-q"]
+    def test_the_suite_runs_with_the_fresh_interpreter(self, tmp_path: Path) -> None:
+        with patch.object(venv.EnvBuilder, "create") as create:
+            python = check.build_environment(tmp_path)  # type: ignore[attr-defined]
+        create.assert_called_once_with(tmp_path)
+        expected = tmp_path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        assert python == expected
+        command = check.suite_command(python)  # type: ignore[attr-defined]
+        assert command == [str(expected), "-m", "pytest", "-q"]
 
 
 class TestIsolation:

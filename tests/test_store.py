@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -70,9 +73,18 @@ class TestMigrations:
             module.apply_migrations(store)
         assert caught.value.code is ErrorCode.MIGRATION_FAILED
 
-    def test_database_file_is_private(self, store: Store) -> None:
-        store.connect()
-        assert store.path.stat().st_mode & 0o777 == 0o600
+    def test_database_file_is_private(self, tmp_path: Path) -> None:
+        path = tmp_path / "test.db"
+        with patch.object(Path, "chmod", autospec=True, side_effect=Path.chmod) as chmod:
+            with Store(path, clock=FixedClock(PINNED_NOW)) as store:
+                store.connect()
+            chmod.assert_any_call(path, 0o600)
+        if sys.platform == "win32":
+            # Windows chmod controls the read-only flag, while ACLs govern access.
+            assert not path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            assert path.is_file()
+        else:
+            assert path.stat().st_mode & 0o777 == 0o600
 
     def test_integrity_check_is_clean(self, store: Store) -> None:
         apply_migrations(store)

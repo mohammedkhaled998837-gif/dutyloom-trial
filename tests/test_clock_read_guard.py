@@ -29,7 +29,7 @@ def _reading_the_clock() -> set[str]:
             continue
         text = path.read_text()
         if "datetime.now(" in text or "utcnow(" in text or "time.time()" in text:
-            found.add(str(path.relative_to(SRC)))
+            found.add(path.relative_to(SRC).as_posix())
     return found
 
 

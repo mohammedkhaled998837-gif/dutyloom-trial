@@ -43,7 +43,7 @@ def suite_command(python: Path) -> list[str]:
 def build_environment(destination: Path) -> Path:
     """A virtualenv with nothing in it but its own pip."""
     venv.EnvBuilder(with_pip=True, clear=True).create(destination)
-    return destination / "bin" / "python"
+    return destination / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 def run(command: list[str], cwd: Path, *, env: dict[str, str]) -> int:

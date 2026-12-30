@@ -50,7 +50,7 @@ class TestTheWholeTree:
 
         source_root = Path(__file__).resolve().parents[1] / "src" / "dutyloom"
         offenders = [
-            str(path.relative_to(source_root))
+            path.relative_to(source_root).as_posix()
             for path in source_root.rglob("*.py")
             if "int(str(" in path.read_text()
         ]
@@ -93,7 +93,7 @@ class TestTheRatchet:
                 continue
             text = path.read_text()
             if 'str(row["' in text or 'str(raw["' in text:
-                offenders.append(str(path.relative_to(source_root)))
+                offenders.append(path.relative_to(source_root).as_posix())
         # assessments.py reads its own spec rows, where the type is known from the schema.
         assert offenders in ([], ["spec/assessments.py"]), offenders
 
