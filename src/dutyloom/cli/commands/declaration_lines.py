@@ -195,7 +195,7 @@ def declaration_set_costs(
     fx_rate: str | None,
     dry_run: bool,
 ) -> int:
-    """Correct the costs on a draft declaration before it is lodged."""
+    """Correct costs or override the exchange rate on a draft or amendment."""
     app = app_of(ctx)
     with app.write() as repos:
         declaration = require_declaration(repos, number)
@@ -218,6 +218,7 @@ def declaration_set_costs(
                     else declaration.other_costs.cents
                 ),
                 fx_rate_micro=rate,
+                manual_fx=fx_rate is not None,
             ),
         )
     detail = updated.to_dict()

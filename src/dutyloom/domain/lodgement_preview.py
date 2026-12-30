@@ -10,7 +10,7 @@ Three questions, in the order the lodge answers them:
 * would it go through at all, which is the readiness list the lodge guards with;
 * what would it be charged, which is the same quote the builder already produces;
 * what quota would it consume, which is each line's quantity against the quota open for its
-  heading today, shown as a projection rather than a reservation.
+  heading at first lodgement, shown as a projection rather than a reservation.
 
 Nothing here posts, reserves or consumes: the numbers are read from the same rules the lodge
 uses, so a preview that says the quota is short is the answer the lodge would give.
@@ -25,35 +25,11 @@ from typing import Any
 from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.domain.declarations import DeclarationService
-from dutyloom.domain.duty import quota_lowers_the_charge
-from dutyloom.quantity import Quantity
-from dutyloom.spec.declarations import Declaration, DeclarationLine
+from dutyloom.domain.quota_ledger import QuotaProjection
+from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
 
 __all__ = ["LodgementPreview", "QuotaProjection"]
-
-
-@dataclass
-class QuotaProjection:
-    """One quota the declaration would draw on, and whether there is room for it."""
-
-    quota_id: str
-    heading: str
-    required: Quantity
-    available: Quantity
-
-    @property
-    def short(self) -> bool:
-        return self.required.milli > self.available.milli
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "quota": self.quota_id,
-            "heading": self.heading,
-            "required": self.required.format(),
-            "available": self.available.format(),
-            "short": self.short,
-        }
 
 
 @dataclass
@@ -107,7 +83,7 @@ class LodgementPreview:
         # The same rule the lodge keeps, asked the same way: an amended declaration can be
         # lodged again, so its preview has to be answered rather than refused.
         service.require_transition(declaration, DeclarationState.LODGED)
-        checks = service.checks(declaration.id)
+        checks = service.checks(declaration.id, at=at)
         lines = self.repos.declarations.lines(declaration.id)
         # A draft with no lines has no charge to quote, and the quote refuses to invent one. The
         # checks already say the line is missing, so the preview answers that instead of raising:
@@ -118,35 +94,5 @@ class LodgementPreview:
             ready=checks.ready,
             checks=checks.to_dict(),
             charge=charge.to_dict() if charge is not None else {},
-            quota=self._quota(lines),
+            quota=charge.quota if charge else [],
         )
-
-    def _quota(self, lines: list[DeclarationLine]) -> list[QuotaProjection]:
-        """Each quota the lines would draw on, with the room left in it today."""
-        wanted: dict[str, Quantity] = {}
-        headings: dict[str, str] = {}
-        for line in lines:
-            quota = self.repos.quotas.open_for_heading(line.heading_id, self.as_of)
-            if quota is None:
-                continue
-            heading = self.repos.tariff.get(line.heading_id)
-            if not quota_lowers_the_charge(heading, quota):
-                continue
-            headings[quota.id] = line.heading_id
-            previous = wanted[quota.id].milli if quota.id in wanted else 0
-            wanted[quota.id] = Quantity(previous + line.quantity.milli)
-        rows: list[QuotaProjection] = []
-        for quota_id, required in wanted.items():
-            quota = self.repos.quotas.get(quota_id)
-            available = Quantity(quota.limit_quantity.milli - quota.used_quantity.milli)
-            heading = self.repos.tariff.get(headings[quota_id])
-            rows.append(
-                QuotaProjection(
-                    quota_id=quota_id,
-                    heading=heading.code,
-                    required=required,
-                    available=Quantity(max(0, available.milli)),
-                )
-            )
-        rows.sort(key=lambda row: row.heading)
-        return rows

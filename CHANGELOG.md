@@ -7,6 +7,15 @@ the project uses semantic versioning.
 
 ### Fixed
 
+- Corrections retain the first lodgement's duty terms, tax, fees, exchange rate,
+  preference and quota period. A changed heading or imported line uses its original
+  schedule. Existing bills retain their amounts for text edits even when earlier
+  terms are unknown at upgrade.
+- Declaration quotes and dry runs include the same quota draw as lodgement. Manual
+  exchange-rate overrides appear in the assessment history.
+- The morning list shows `plan_needed` and the unpaid balance after reassessment
+  cancels a plan, until replacement or settlement.
+
 - Monthly reports carry closing balances forward and separate first assessments, signed
   corrections and voids using the trial balance's dated movements. Day and week books,
   heading trends and first-lodgement counts follow the same dates.

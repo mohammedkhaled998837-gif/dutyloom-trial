@@ -20,6 +20,7 @@ Precedence is deliberate and documented:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
 from dutyloom.errors import DutyloomError, ErrorCode
@@ -27,7 +28,7 @@ from dutyloom.money import Money
 from dutyloom.quantity import Quantity, min_quantity
 from dutyloom.rates import Rate
 from dutyloom.spec.enums import DutyBasis, RateApplied
-from dutyloom.spec.programs import Quota
+from dutyloom.spec.programs import PreferenceProgram, Quota
 from dutyloom.spec.tariff import Heading
 
 
@@ -96,6 +97,28 @@ def can_reduce(heading: Heading, rate: Rate) -> bool:
         or heading.basis is not DutyBasis.AD_VALOREM
         or rate.basis_points < heading.ad_valorem_rate.basis_points
     )
+
+
+def preference_problem(
+    day: date,
+    origin: str,
+    certificate_ref: str | None,
+    heading: Heading,
+    program: PreferenceProgram,
+) -> str | None:
+    """The first reason a line does not qualify for its program, if any."""
+    code = program.code
+    if not program.active:
+        return f"program {code} is not active"
+    if not program.is_valid_on(day):
+        return f"program {code} does not cover {day.isoformat()}"
+    if not program.covers_origin(origin):
+        return f"origin {origin} is outside {code}"
+    if program.requires_certificate and not (certificate_ref or "").strip():
+        return f"program {code} needs a certificate reference"
+    if not can_reduce(heading, program.reduced_rate):
+        return f"program {code} does not reduce the rate for this heading"
+    return None
 
 
 def preferential_duty(preference: PreferenceDecision, value: Money, normal: Money) -> Money:

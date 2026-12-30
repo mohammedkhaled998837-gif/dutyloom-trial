@@ -30,11 +30,12 @@ from dutyloom.store.assessment_totals import (
     charge_window,
 )
 from dutyloom.store.db import Session
+from dutyloom.store.pricing import PricingTerms
 from dutyloom.store.sql import limit_tail, require_window
 
 _ASSESSMENT_COLUMNS = (
     "id, declaration_id, version, state, customs_value_cents, duty_cents, tax_cents, "
-    "fees_cents, total_cents, superseded_by, created_at"
+    "fees_cents, total_cents, superseded_by, created_at, reason"
 )
 _LINE_COLUMNS = (
     "id, assessment_id, declaration_line_id, heading_code, description, quantity_milli, "
@@ -88,6 +89,9 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         lines: list[AssessmentLineDraft],
         *,
         state: AssessmentState,
+        terms: PricingTerms | None = None,
+        fx_rate_micro: int | None = None,
+        reason: str | None = None,
         at: datetime | None = None,
     ) -> Assessment:
         version = self.session.count(
@@ -98,8 +102,9 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         self.session.execute(
             """
             INSERT INTO assessments (id, declaration_id, version, state, customs_value_cents,
-                                     duty_cents, tax_cents, fees_cents, total_cents, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                     duty_cents, tax_cents, fees_cents, total_cents, created_at,
+                                     terms_revision, terms_day, fx_rate_micro, reason, legacy_inputs)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 assessment_id,
@@ -112,6 +117,13 @@ class AssessmentsRepo(AssessmentTotalsQueries):
                 totals.fees.cents,
                 totals.total.cents,
                 format_instant(at or self.session.clock.now()),
+                terms.revision
+                if terms
+                else self.session.count("SELECT COALESCE(MAX(revision), 0) FROM pricing_terms"),
+                terms.day.isoformat() if terms else None,
+                fx_rate_micro,
+                reason,
+                terms.legacy_inputs if terms else None,
             ),
         )
         for line in lines:
@@ -152,6 +164,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
                 "version": version,
                 "total_cents": totals.total.cents,
                 "lines": len(lines),
+                "reason": reason,
             },
         )
         return self.get(assessment_id)
@@ -212,7 +225,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             """
             SELECT a.id, a.declaration_id, a.version, a.state, a.customs_value_cents,
                    a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by,
-                   a.created_at
+                   a.created_at, a.reason
               FROM assessments a
               JOIN declarations d ON d.id = a.declaration_id
              WHERE d.trader_id = ?
@@ -235,7 +248,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         clauses, params = charge_window(start, end)
         sql = (
             "SELECT a.id, a.declaration_id, a.version, a.state, a.customs_value_cents, "
-            "a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by, a.created_at "
+            "a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by, a.created_at, a.reason "
             "FROM assessments a JOIN declarations d ON d.id = a.declaration_id "
             f"WHERE {' AND '.join(clauses)}"
         )
@@ -386,7 +399,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             f"""
             SELECT a.id, a.declaration_id, a.version, a.state, a.customs_value_cents,
                    a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by,
-                   a.created_at
+                   a.created_at, a.reason
               FROM assessments a
               JOIN declarations d ON d.id = a.declaration_id
              WHERE a.state = 'final' AND d.state <> 'void'
@@ -513,7 +526,7 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             f"""
             SELECT a.id, a.declaration_id, a.version, a.state, a.customs_value_cents,
                    a.duty_cents, a.tax_cents, a.fees_cents, a.total_cents, a.superseded_by,
-                   a.created_at
+                   a.created_at, a.reason
               FROM assessments a
               JOIN declarations d ON d.id = a.declaration_id
              WHERE a.state = 'final'

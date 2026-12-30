@@ -250,7 +250,7 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
             licence_ref=line.licence_ref,
         )
 
-    def checks(self, declaration_id: str) -> DeclarationChecks:
+    def checks(self, declaration_id: str, *, at: datetime | None = None) -> DeclarationChecks:
         """Every question lodgement will ask, answered before it is asked.
 
         Lodgement refuses on the first problem it meets, which means a broker fixes one thing, tries
@@ -326,7 +326,7 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
             checks.append(("documents", ok, detail))
         if lines:
             try:
-                quote = self.preview(declaration.id)
+                quote = self.preview(declaration.id, at=at)
             except DutyloomError as exc:
                 checks.append(("prices", False, exc.message))
             else:
@@ -341,6 +341,11 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
     def _priced_at(self, declaration: Declaration, at: datetime) -> tuple[Declaration, str | None]:
         """Value the draft at the paperwork instant, without changing it during a preview."""
         self.repos.session.require_occurred(at)
+        # The header retains the last accepted rate, including a deliberate override.
+        if declaration.state is DeclarationState.AMENDED or self.repos.declarations.has_manual_fx(
+            declaration.id
+        ):
+            return declaration, None
         rate = self.repos.fx.effective(declaration.currency, at)
         if rate.rate_micro == declaration.fx_rate_micro:
             return declaration, None
@@ -353,8 +358,10 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
         """What this declaration would be charged if it were lodged now."""
         declaration = self.require_editable(declaration_id)
         lines = self.repos.declarations.lines(declaration.id)
-        declaration, notice = self._priced_at(declaration, at or self.repos.session.clock.now())
-        quote = AssessmentBuilder(self.repos, as_of=self.as_of).quote(declaration, lines)
+        when = at or self.repos.session.clock.now()
+        declaration, notice = self._priced_at(declaration, when)
+        day = day_of(when, self.repos.session.timezone) if at else self.as_of
+        quote = AssessmentBuilder(self.repos, as_of=day).quote(declaration, lines, at=when)
         if notice:
             quote.notices.append(notice)
         return quote

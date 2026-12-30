@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from dutyloom.domain.context import Repos
-from dutyloom.domain.duty import DutyOutcome, PreferenceDecision, QuotaDecision, can_reduce, compute
+from dutyloom.domain.duty import (
+    DutyOutcome,
+    PreferenceDecision,
+    QuotaDecision,
+    compute,
+    preference_problem,
+    quota_lowers_the_charge,
+)
 from dutyloom.domain.validation import require_code, require_country
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.io.csv_io import read_rows
@@ -26,6 +33,7 @@ from dutyloom.money import Money, require_not_negative
 from dutyloom.quantity import Quantity
 from dutyloom.rates import Rate
 from dutyloom.spec.tariff import Heading
+from dutyloom.store.pricing import PricingTerms
 
 REQUIRED_COLUMNS = ("heading", "quantity", "unit_price")
 OPTIONAL_COLUMNS = ("origin", "program", "certificate")
@@ -112,14 +120,16 @@ class QuoteService:
         certificate_ref: str | None = None,
     ) -> LineQuote:
         """Charge one hypothetical line under today's schedule, preference and quota."""
-        heading = self.repos.tariff.require_by_code(require_code(heading_code, field="heading code"))
+        session = self.repos.session
+        terms = PricingTerms.current(session, session.clock.now(), self.repos.today())
+        heading_id = self.repos.tariff.require_by_code(require_code(heading_code, field="heading code")).id
+        heading = terms.headings([heading_id])[heading_id]
         amount = Quantity.parse(quantity)
         if amount.is_zero():
             raise DutyloomError(ErrorCode.INVALID_QUANTITY, "a quote needs a positive quantity")
         price = Money.parse(unit_price)
         require_not_negative(price, what="unit price")
         value = amount.times_exact_money(price)
-        today = self.repos.today()
         note: str | None = None
         preference: PreferenceDecision | None = None
         origin = (
@@ -129,14 +139,19 @@ class QuoteService:
         )
         if program_code:
             program = self.repos.programs.require_by_code(require_code(program_code, field="program code"))
-            problem = self._problem(origin, certificate_ref, heading, program)
+            program = terms.program(program.id)
+            problem = preference_problem(terms.day, origin, certificate_ref, heading, program)
             if problem is not None:
                 note = problem
             else:
                 preference = PreferenceDecision(rate=program.reduced_rate, program_code=program.code)
         quota: QuotaDecision | None = None
-        open_quota = self.repos.quotas.open_for_heading(heading.id, today)
-        if open_quota is not None and not open_quota.remaining().is_zero():
+        open_quota = terms.quotas([heading.id], set()).get(heading.id)
+        if (
+            open_quota
+            and quota_lowers_the_charge(heading, open_quota)
+            and not open_quota.remaining().is_zero()
+        ):
             quota = QuotaDecision(
                 quota_id=open_quota.id, rate=open_quota.in_quota_rate, available=open_quota.remaining()
             )
@@ -180,24 +195,3 @@ class QuoteService:
                     details={**exc.details, "row": row.number},
                 ) from exc
         return BatchQuote(file=path.name, lines=tuple(lines))
-
-    def _problem(
-        self,
-        origin: str,
-        certificate_ref: str | None,
-        heading: Heading,
-        program: Any,
-    ) -> str | None:
-        """The first reason a line would not qualify for its program, if any."""
-        today = self.repos.today()
-        if not program.active:
-            return f"program {program.code} is not active"
-        if not program.is_valid_on(today):
-            return f"program {program.code} does not cover {today.isoformat()}"
-        if not program.covers_origin(origin):
-            return f"origin {origin} is outside {program.code}"
-        if program.requires_certificate and not (certificate_ref or "").strip():
-            return f"program {program.code} needs a certificate reference"
-        if not can_reduce(heading, program.reduced_rate):
-            return f"program {program.code} does not reduce the rate for this heading"
-        return None

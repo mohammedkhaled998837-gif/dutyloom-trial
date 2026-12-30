@@ -99,6 +99,9 @@ def declaration_preview(ctx: click.Context, number: str) -> int:
     return emit_payload(ctx, quote.to_dict(), title="declaration quote")
 
 
+declarations_group.add_command(declaration_preview, name="quote")
+
+
 @declarations_group.command("show")
 @click.option("--declaration", "number", required=True)
 @click.pass_context

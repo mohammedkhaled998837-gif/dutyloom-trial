@@ -237,6 +237,7 @@ class DeclarationViews(DeclarationGuards):
             "versions": [
                 {
                     "version": version.version,
+                    "reason": version.reason,
                     "state": version.state.value,
                     "total": version.total.format(symbol="$"),
                     "superseded_by": version.superseded_by,

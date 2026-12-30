@@ -96,14 +96,23 @@ class SettingsRepo:
         return None if row is None else text_of(row, "value")
 
     def set_raw(self, key: str, value: str) -> None:
+        now = format_instant(self.session.clock.now())
         self.session.execute(
             """
             INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """,
-            (key, value, format_instant(self.session.clock.now())),
+            (key, value, now),
         )
+        self._record_terms(key, value, now)
         self.session.record("setting", key, "update", {"value": value})
+
+    def _record_terms(self, key: str, value: str, now: str) -> None:
+        if key in (TAX_RATE_KEY, FEE_PER_LINE_KEY):
+            self.session.execute(
+                "INSERT INTO pricing_terms (kind, subject, starts_at, terms) VALUES ('settings', ?, ?, ?)",
+                (key, now, value),
+            )
 
     #: Every key this program writes, so a clear can refuse a typo instead of reporting
     #: success on a key that was never there.
@@ -134,6 +143,7 @@ class SettingsRepo:
             return None
         self.session.record("setting", key, "delete", {"value": previous})
         self.session.execute("DELETE FROM settings WHERE key = ?", (key,))
+        self._record_terms(key, "0", format_instant(self.session.clock.now()))
         return previous
 
     def keys_in_force(self) -> list[str]:

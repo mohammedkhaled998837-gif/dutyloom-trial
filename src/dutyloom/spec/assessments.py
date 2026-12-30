@@ -42,6 +42,7 @@ class Assessment:
     total: Money
     superseded_by: str | None
     created_at: datetime
+    reason: str | None = None
 
     @property
     def is_current(self) -> bool:
@@ -61,6 +62,7 @@ class Assessment:
             total=Money(int_of(row, "total_cents")),
             superseded_by=optional_text_of(row, "superseded_by"),
             created_at=instant_of(row, "created_at"),
+            reason=optional_text_of(row, "reason"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +78,7 @@ class Assessment:
             "total": self.total.format(symbol="$"),
             "superseded_by": self.superseded_by,
             "created_at": self.created_at.isoformat(),
+            "reason": self.reason,
         }
 
 

@@ -29,6 +29,7 @@ from dutyloom.store.schema_later import (
     MIGRATION_0024,
     MIGRATION_0025,
     MIGRATION_0026,
+    MIGRATION_0027,
 )
 from dutyloom.store.schema_types import SCHEMA_TABLE, Migration
 
@@ -446,6 +447,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     MIGRATION_0024,
     MIGRATION_0025,
     MIGRATION_0026,
+    MIGRATION_0027,
 )
 
 __all__ = ["MIGRATIONS", "SCHEMA_TABLE", "Migration"]

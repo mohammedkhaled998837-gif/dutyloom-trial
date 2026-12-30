@@ -174,15 +174,27 @@ class TariffRepo:
         ad_valorem_rate_bp: int | None = None,
         specific_rate_cents: int | None = None,
         restricted: bool | None = None,
+        basis: DutyBasis | None = None,
+        min_duty_cents: int | None = None,
+        max_duty_cents: int | None = None,
+        de_minimis_cents: int | None = None,
     ) -> Heading:
         current = self.get(heading_id)
         new_bp = current.ad_valorem_rate.basis_points if ad_valorem_rate_bp is None else ad_valorem_rate_bp
         new_specific = current.specific_rate.cents if specific_rate_cents is None else specific_rate_cents
         new_restricted = current.restricted if restricted is None else restricted
+        floor = current.min_duty.cents if current.min_duty is not None else None
+        ceiling = current.max_duty.cents if current.max_duty is not None else None
+        floor = floor if min_duty_cents is None else min_duty_cents
+        ceiling = ceiling if max_duty_cents is None else max_duty_cents
+        if floor is not None and ceiling is not None and floor > ceiling:
+            raise DutyloomError(ErrorCode.INVALID_MONEY, "minimum duty exceeds maximum duty")
         self.session.execute(
             """
             UPDATE headings
-               SET ad_valorem_bp = ?, specific_rate_cents = ?, restricted = ?, updated_at = ?
+               SET ad_valorem_bp = ?, specific_rate_cents = ?, restricted = ?, updated_at = ?,
+                   basis = ?, min_duty_cents = ?, max_duty_cents = ?,
+                   de_minimis_cents = COALESCE(?, de_minimis_cents)
              WHERE id = ?
             """,
             (
@@ -190,6 +202,10 @@ class TariffRepo:
                 new_specific,
                 1 if new_restricted else 0,
                 format_instant(self.session.clock.now()),
+                (basis or current.basis).value,
+                floor,
+                ceiling,
+                de_minimis_cents,
                 heading_id,
             ),
         )

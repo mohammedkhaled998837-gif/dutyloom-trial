@@ -16,23 +16,21 @@ from dutyloom.domain.context import Repos
 from dutyloom.domain.duty import (
     DutyOutcome,
     PreferenceDecision,
-    QuotaDecision,
-    can_reduce,
     compute,
-    quota_lowers_the_charge,
+    preference_problem,
 )
-from dutyloom.domain.quota_ledger import release_for_assessment
+from dutyloom.domain.quota_ledger import QuotaPlan, QuotaProjection
 from dutyloom.domain.valuation import Valuation, value_declaration
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money, total
 from dutyloom.quantity import Quantity
-from dutyloom.spec.assessments import Assessment, AssessmentTotals
+from dutyloom.rates import Rate
+from dutyloom.spec.assessments import Assessment, AssessmentLine, AssessmentTotals
 from dutyloom.spec.declarations import Declaration, DeclarationLine
 from dutyloom.spec.enums import AssessmentState, RateApplied
-from dutyloom.spec.programs import PreferenceProgram
 from dutyloom.spec.tariff import Heading
 from dutyloom.store.assessments_repo import AssessmentLineDraft
-from dutyloom.store.settings_repo import AssessmentSettings
+from dutyloom.store.pricing import PricingTerms
 
 
 @dataclass(frozen=True)
@@ -92,6 +90,7 @@ class Quote:
     totals: AssessmentTotals
     lines: tuple[LineAssessment, ...]
     notices: list[str] = field(default_factory=list)
+    quota: list[QuotaProjection] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -102,6 +101,17 @@ class Quote:
         }
 
 
+@dataclass
+class _Calculation:
+    terms: PricingTerms
+    valuation: Valuation
+    lines: list[LineAssessment]
+    drafts: list[AssessmentLineDraft]
+    totals: AssessmentTotals
+    quotas: QuotaPlan
+    reason: str | None
+
+
 class AssessmentBuilder:
     """Computes and stores one version of a declaration's duty."""
 
@@ -109,7 +119,9 @@ class AssessmentBuilder:
         self.repos = repos
         self.as_of = as_of or repos.today()
 
-    def quote(self, declaration: Declaration, lines: list[DeclarationLine]) -> Quote:
+    def quote(
+        self, declaration: Declaration, lines: list[DeclarationLine], *, at: datetime | None = None
+    ) -> Quote:
         """Work out what the declaration would be charged, without writing anything.
 
         The same valuation, preference, quota and rate code the real assessment runs, with the
@@ -123,37 +135,14 @@ class AssessmentBuilder:
                 "a declaration needs at least one line before it can be quoted",
                 details={"declaration": declaration.number},
             )
-        headings = self.repos.tariff.require_many([line.heading_id for line in lines])
-        valuation = value_declaration(
-            [(line.id, line.extended_value) for line in lines],
-            freight=declaration.freight,
-            insurance=declaration.insurance,
-            other_costs=declaration.other_costs,
-            rate_micro=declaration.fx_rate_micro,
-        )
-        settings = self.repos.settings.assessment_settings()
-        notices: list[str] = []
-        if settings.tax_rate.basis_points == 0:
-            # A tax rate of zero is either the law or nobody has said what it is, and the charge
-            # looks the same either way. Saying so at the moment the money is worked out is the
-            # only place the reader can still act on it.
-            notices.append(
-                "no tax rate is set, so the charge carries duty only: `dutyloom config set-tax-rate`"
-            )
-        computed, _drafts = self._assess_lines(
-            lines, headings, valuation, settings, notices, consume_quotas=False
-        )
-        totals = AssessmentTotals(
-            customs_value=total(line.customs_value for line in computed),
-            duty=total(line.outcome.duty for line in computed),
-            tax=total(line.tax for line in computed),
-            fees=Money(settings.fee_per_line.cents * len(computed)),
-        )
+        current = self.repos.assessments.current_for_declaration(declaration.id)
+        result = self._calculate(declaration, lines, current, at)
         return Quote(
-            declaration=declaration.number,
-            totals=totals,
-            lines=tuple(computed),
-            notices=notices,
+            declaration.number,
+            result.totals,
+            tuple(result.lines),
+            result.terms.notices,
+            sorted(result.quotas.projections.values(), key=lambda row: row.heading),
         )
 
     def build(
@@ -172,7 +161,47 @@ class AssessmentBuilder:
                 "a declaration needs at least one line before it can be assessed",
                 details={"declaration": declaration.number},
             )
-        headings = self.repos.tariff.require_many([line.heading_id for line in lines])
+        replaced = (
+            self.repos.assessments.current_for_declaration(declaration.id) if supersede_current else None
+        )
+        result = self._calculate(declaration, lines, replaced, at)
+        assessment = self.repos.assessments.create(
+            declaration.id,
+            result.totals,
+            result.drafts,
+            state=state,
+            at=at,
+            terms=result.terms,
+            fx_rate_micro=declaration.fx_rate_micro,
+            reason=result.reason,
+        )
+        if result.reason:
+            self.repos.declarations.clear_manual_fx(declaration.id)
+        if replaced:
+            self.repos.assessments.supersede(replaced.id, assessment.id)
+            self._call_off_plan(replaced.id, declaration)
+        if consume_quotas and result.terms.legacy_inputs is None:
+            result.quotas.post(self.repos)
+        return AssessmentBuild(
+            assessment,
+            tuple(result.lines),
+            result.valuation,
+            result.totals,
+            result.terms.notices,
+        )
+
+    def _calculate(
+        self,
+        declaration: Declaration,
+        lines: list[DeclarationLine],
+        current: Assessment | None,
+        at: datetime | None,
+    ) -> _Calculation:
+        session = self.repos.session
+        terms = PricingTerms.for_declaration(session, declaration.id, at or session.clock.now(), self.as_of)
+        headings = terms.headings([line.heading_id for line in lines])
+        previous = self.repos.assessments.lines(current.id) if current else []
+        quotas = QuotaPlan(terms, headings, lines, previous)
         valuation = value_declaration(
             [(line.id, line.extended_value) for line in lines],
             freight=declaration.freight,
@@ -180,41 +209,42 @@ class AssessmentBuilder:
             other_costs=declaration.other_costs,
             rate_micro=declaration.fx_rate_micro,
         )
-        settings = self.repos.settings.assessment_settings()
-        notices: list[str] = []
-        if settings.tax_rate.basis_points == 0:
-            # A tax rate of zero is either the law or nobody has said what it is, and the charge
-            # looks the same either way. Saying so at the moment the money is worked out is the
-            # only place the reader can still act on it.
-            notices.append(
-                "no tax rate is set, so the charge carries duty only: `dutyloom config set-tax-rate`"
-            )
-        # The replaced version's quota comes back before the new version is priced, or the
-        # amendment reads a heading with no room left and charges the full rate for the same
-        # goods (defect 15). The comment below used to say this; the order did not do it.
-        current = self.repos.assessments.current_for_declaration(declaration.id)
-        replaced = current if (supersede_current and current is not None) else None
-        if replaced is not None:
-            release_for_assessment(self.repos, replaced.id)
-        computed, drafts = self._assess_lines(lines, headings, valuation, settings, notices, consume_quotas)
+        reason = self.repos.declarations.manual_fx_reason(declaration)
+        if reason:
+            terms.notices.append(reason)
+        # An amendment already open during upgrade might have changed the goods.
+        if terms.legacy_inputs and not self._matches_previous(previous, lines, headings, valuation):
+            terms.legacy_inputs = None
+        settings = terms.settings()
+        if terms.legacy_inputs:
+            terms.notices.append("Pricing inputs are unchanged. Keeping the amounts already assessed.")
+        elif settings.tax_rate.basis_points == 0:
+            terms.notices.append("no tax rate is set for the first lodgement, so tax is zero")
+        computed, drafts = self._assess_lines(lines, headings, valuation, terms, quotas, settings.tax_rate)
         totals = AssessmentTotals(
             customs_value=total(line.customs_value for line in computed),
             duty=total(line.outcome.duty for line in computed),
             tax=total(line.tax for line in computed),
-            fees=Money(settings.fee_per_line.cents * len(computed)),
+            fees=current.fees
+            if current and terms.legacy_inputs
+            else Money(settings.fee_per_line.cents * len(computed)),
         )
-        assessment = self.repos.assessments.create(declaration.id, totals, drafts, state=state, at=at)
-        if replaced is not None and replaced.id != assessment.id:
-            self.repos.assessments.supersede(replaced.id, assessment.id)
-            self._call_off_plan(replaced.id, declaration)
-        if consume_quotas:
-            notices.extend(self._consume(computed))
-        return AssessmentBuild(
-            assessment=assessment,
-            lines=tuple(computed),
-            valuation=valuation,
-            totals=totals,
-            notices=notices,
+        return _Calculation(terms, valuation, computed, drafts, totals, quotas, reason)
+
+    @staticmethod
+    def _matches_previous(
+        previous: list[AssessmentLine],
+        lines: list[DeclarationLine],
+        headings: dict[str, Heading],
+        valuation: Valuation,
+    ) -> bool:
+        old = {row.declaration_line_id: row for row in previous}
+        return len(lines) == len(previous) and all(
+            line.id in old
+            and old[line.id].heading_code == headings[line.heading_id].code
+            and old[line.id].quantity == line.quantity
+            and old[line.id].customs_value == valuation.for_line(line.id).customs_value_usd
+            for line in lines
         )
 
     def _call_off_plan(self, assessment_id: str, declaration: Declaration) -> None:
@@ -231,6 +261,7 @@ class AssessmentBuilder:
             return
         self.repos.plans.cancel(
             plan.id,
+            reassessed=True,
             reason=f"the charge was reassessed on {declaration.number}; agree a new plan",
         )
 
@@ -239,9 +270,9 @@ class AssessmentBuilder:
         lines: list[DeclarationLine],
         headings: dict[str, Heading],
         valuation: Valuation,
-        settings: AssessmentSettings,
-        notices: list[str],
-        consume_quotas: bool,
+        terms: PricingTerms,
+        quotas: QuotaPlan,
+        tax_rate: Rate,
     ) -> tuple[list[LineAssessment], list[AssessmentLineDraft]]:
         """Assess each line: its preference, its quota, its duty and its tax."""
         computed: list[LineAssessment] = []
@@ -249,16 +280,22 @@ class AssessmentBuilder:
         for line in lines:
             heading = headings[line.heading_id]
             line_value = valuation.for_line(line.id)
-            preference = self._preference_for(line, heading, notices)
-            quota_decision = self._quota_for(heading, consume=consume_quotas)
-            outcome = compute(
-                heading,
-                line_value.customs_value_usd,
-                line.quantity,
-                preference=preference,
-                quota=quota_decision,
-            )
-            tax = settings.tax_rate.apply(line_value.customs_value_usd + outcome.duty)
+            if terms.legacy_inputs:
+                saved = quotas.old[line.id]
+                outcome = DutyOutcome(
+                    saved.duty, saved.basis, saved.rate_bp, saved.quota_quantity, saved.quota_id, saved.note
+                )
+                tax = saved.tax
+            else:
+                outcome = compute(
+                    heading,
+                    line_value.customs_value_usd,
+                    line.quantity,
+                    preference=self._preference_for(line, heading, terms),
+                    quota=quotas.decision(line),
+                )
+                quotas.record(line, outcome)
+                tax = tax_rate.apply(line_value.customs_value_usd + outcome.duty)
             computed.append(
                 LineAssessment(
                     line=line,
@@ -285,63 +322,29 @@ class AssessmentBuilder:
                     licence_ref=line.licence_ref,
                 )
             )
+        terms.notices.extend(self._quota_notices(computed, quotas))
         return computed, drafts
 
     def _preference_for(
-        self, line: DeclarationLine, heading: Heading, notices: list[str]
+        self, line: DeclarationLine, heading: Heading, terms: PricingTerms
     ) -> PreferenceDecision | None:
         if line.preference_program_id is None:
             return None
-        program = self.repos.programs.get(line.preference_program_id)
-        problem = self._preference_problem(line.origin_country, line.certificate_ref, heading, program)
+        program = terms.program(line.preference_program_id)
+        problem = preference_problem(terms.day, line.origin_country, line.certificate_ref, heading, program)
         if problem is not None:
-            notices.append(f"line {line.line_no}: {problem}")
+            terms.notices.append(f"line {line.line_no}: {problem}")
             return None
         return PreferenceDecision(rate=program.reduced_rate, program_code=program.code)
 
-    def _preference_problem(
-        self,
-        origin: str,
-        certificate_ref: str | None,
-        heading: Heading,
-        program: PreferenceProgram,
-    ) -> str | None:
-        """The first reason a line does not qualify for its program, if any."""
-        code = program.code
-        if not program.active:
-            return f"program {code} is not active"
-        if not program.is_valid_on(self.as_of):
-            return f"program {code} does not cover {self.as_of.isoformat()}"
-        if not program.covers_origin(origin):
-            return f"origin {origin} is outside {code}"
-        if program.requires_certificate and not (certificate_ref or "").strip():
-            return f"program {code} needs a certificate reference"
-        if not can_reduce(heading, program.reduced_rate):
-            return f"program {code} does not reduce the rate for this heading"
-        return None
-
-    def _quota_for(self, heading: Heading, *, consume: bool) -> QuotaDecision | None:
-        if not consume:
-            return None
-        quota = self.repos.quotas.open_for_heading(heading.id, self.as_of)
-        if quota is None:
-            return None
-        remaining = quota.remaining()
-        if remaining.milli == 0:
-            return None
-        if not quota_lowers_the_charge(heading, quota):
-            return None
-        return QuotaDecision(quota_id=quota.id, rate=quota.in_quota_rate, available=remaining)
-
-    def _consume(self, computed: list[LineAssessment]) -> list[str]:
+    def _quota_notices(self, computed: list[LineAssessment], quotas: QuotaPlan) -> list[str]:
         notices: list[str] = []
         for line in computed:
             used = line.outcome.quota_quantity
             quota_id = line.outcome.quota_id
             if quota_id is None or used.milli == 0:
-                notices.extend(self._unclaimed_quota(line))
+                notices.extend(self._unclaimed_quota(line, quotas))
                 continue
-            self.repos.quotas.consume(quota_id, used)
             notices.append(f"line {line.line.line_no}: {used.format()} charged inside quota {quota_id}")
             short = line.line.quantity.milli - used.milli
             if short > 0:
@@ -353,18 +356,20 @@ class AssessmentBuilder:
                 )
         return notices
 
-    def _unclaimed_quota(self, line: LineAssessment) -> list[str]:
+    def _unclaimed_quota(self, line: LineAssessment, quotas: QuotaPlan) -> list[str]:
         """Say so when a line paid the full rate beside a quota it could have claimed.
 
         A quota on the heading is the difference between the reduced rate and the full one, and a
         line that did not claim it paid more than it had to. Nothing refused the lodgement - the
         quota was simply not used - so the only place the desk can learn it is here.
         """
-        quota = self.repos.quotas.open_for_heading(line.line.heading_id, self.as_of)
-        remaining = quota.remaining() if quota is not None else None
-        if quota is None or remaining is None or remaining.milli <= 0:
+        quota = quotas.quotas.get(line.line.heading_id)
+        if quota is None:
             return []
-        heading = self.repos.tariff.get(line.line.heading_id).code
+        remaining = Quantity(quotas.free.get(quota.id, quota.remaining().milli))
+        if remaining.milli <= 0:
+            return []
+        heading = line.heading.code
         return [
             f"line {line.line.line_no}: an open quota covers {heading} with "
             f"{remaining.format()} left and this line did not claim it"

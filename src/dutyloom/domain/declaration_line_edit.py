@@ -25,6 +25,7 @@ from dutyloom.spec.declarations import (
     DeclarationLineDraft,
 )
 from dutyloom.spec.programs import PreferenceProgram
+from dutyloom.store.pricing import PricingTerms
 
 __all__ = ["DeclarationLineEditing"]
 
@@ -48,7 +49,7 @@ class DeclarationLineEditing(DeclarationGuards):
         declaration = self.require_editable(declaration_id)
         heading = self.repos.tariff.get(heading_id)
         self._require_line_numbers(quantity, unit_price)
-        certificate = self._require_preference(preference_program_id, certificate_ref)
+        certificate = self._require_preference(declaration.id, preference_program_id, certificate_ref)
         reference = require_notes(licence_ref)
         if reference is not None:
             # The same rule the dedicated command keeps: a licence reference is checked against
@@ -238,7 +239,7 @@ class DeclarationLineEditing(DeclarationGuards):
             return self.repos.declarations.set_line_preference(
                 line.id, preference_program_id=None, certificate_ref=None
             )
-        program = self._program_for(require_code(program_code, field="program code"))
+        program = self._program_for(declaration.id, require_code(program_code, field="program code"))
         certificate = self._certificate_for(program, certificate_ref)
         return self.repos.declarations.set_line_preference(
             line.id, preference_program_id=program.id, certificate_ref=certificate
@@ -250,11 +251,12 @@ class DeclarationLineEditing(DeclarationGuards):
         line_id: str,
         *,
         description: str | None = None,
+        heading_id: str | None = None,
         quantity: Quantity | None = None,
         unit_price: Money | None = None,
         origin_country: str | None = None,
     ) -> DeclarationLine:
-        """Change a line's quantity, price, origin or description before it is lodged.
+        """Correct a line's heading, quantity, price, origin or description on a draft or amendment.
 
         A quantity read off the invoice wrong, a price that arrived in another currency, an
         origin typed from the packing list: the line is wrong and the answer is not to delete
@@ -268,7 +270,11 @@ class DeclarationLineEditing(DeclarationGuards):
         """
         declaration = self.require_editable(declaration_id)
         line = self._line_of(declaration, line_id)
-        if description is None and quantity is None and unit_price is None and origin_country is None:
+        if heading_id is not None:
+            self.repos.tariff.get(heading_id)
+            if line.licence_ref:
+                self._require_held_licence(declaration, heading_id, line.licence_ref)
+        if all(value is None for value in (description, heading_id, quantity, unit_price, origin_country)):
             raise DutyloomError(
                 ErrorCode.INVALID_INPUT,
                 "give a quantity, a price, an origin or a description to change",
@@ -277,6 +283,7 @@ class DeclarationLineEditing(DeclarationGuards):
         self._require_line_numbers(quantity, unit_price, line=line.id)
         return self.repos.declarations.update_line(
             line.id,
+            heading_id=heading_id,
             description=require_description(description) if description is not None else None,
             quantity=quantity,
             unit_price=unit_price,
@@ -352,7 +359,9 @@ class DeclarationLineEditing(DeclarationGuards):
                 },
             )
 
-    def _require_preference(self, program_id: str | None, certificate_ref: str | None) -> str | None:
+    def _require_preference(
+        self, declaration_id: str, program_id: str | None, certificate_ref: str | None
+    ) -> str | None:
         """Check a preference claim the same way whichever door it came through.
 
         A line can be written with its claim in hand, added from a CSV file, or given the claim
@@ -370,12 +379,15 @@ class DeclarationLineEditing(DeclarationGuards):
                     details={"certificate": certificate},
                 )
             return None
-        program = self._program_for(self.repos.programs.get(program_id).code)
+        program = self._program_for(declaration_id, self.repos.programs.get(program_id).code)
         return self._certificate_for(program, certificate)
 
-    def _program_for(self, code: str) -> PreferenceProgram:
+    def _program_for(self, declaration_id: str, code: str) -> PreferenceProgram:
         """The active program with that code, or a refusal that says which part failed."""
         program = self.repos.programs.require_by_code(code)
+        session = self.repos.session
+        terms = PricingTerms.for_declaration(session, declaration_id, session.clock.now(), self.as_of)
+        program = terms.program(program.id)
         if not program.active:
             raise DutyloomError(
                 ErrorCode.CONFLICT,

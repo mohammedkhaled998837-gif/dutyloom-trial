@@ -299,6 +299,91 @@ MIGRATION_0026 = Migration(
 )
 
 
+def _history(table: str, columns: str, when: str = "") -> tuple[str, ...]:
+    """Keep the initial schedule and each change, including changes made by imports."""
+    fields = ", ".join(f"'{name}', NEW.{name}" for name in columns.split())
+    insert = f"""
+        INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+        VALUES ('{table}', NEW.id, NEW.updated_at, json_object({fields}));
+    """
+    return (
+        f"""INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+            SELECT '{table}', NEW.id, NULL, json_object({fields}) FROM {table} AS NEW""",
+        f"CREATE TRIGGER {table}_initial AFTER INSERT ON {table} BEGIN {insert} END",
+        f"CREATE TRIGGER {table}_change AFTER UPDATE ON {table} {when} BEGIN {insert} END",
+    )
+
+
+MIGRATION_0027 = Migration(
+    version=27,
+    name="first lodgement terms and reassessment decisions",
+    statements=(
+        """
+        CREATE TABLE pricing_terms (
+            revision INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            starts_at TEXT,
+            terms TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX pricing_terms_lookup ON pricing_terms (kind, subject, revision)",
+        *_history(
+            "headings",
+            "id code description unit basis ad_valorem_bp specific_rate_cents min_duty_cents "
+            "max_duty_cents restricted licence_authority de_minimis_cents created_at updated_at",
+        ),
+        *_history(
+            "preference_programs",
+            "id code name agreement reduced_rate_bp requires_certificate origin_countries "
+            "valid_from valid_to active created_at updated_at",
+        ),
+        *_history(
+            "quotas",
+            "id program_id heading_id period_start period_end limit_milli used_milli in_quota_bp "
+            "state created_at updated_at",
+            "WHEN OLD.period_start <> NEW.period_start OR OLD.period_end <> NEW.period_end "
+            "OR OLD.in_quota_bp <> NEW.in_quota_bp OR OLD.limit_milli <> NEW.limit_milli "
+            "OR (OLD.state = 'closed') <> (NEW.state = 'closed')",
+        ),
+        """
+        INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+        SELECT 'settings', key, NULL, value FROM settings
+         WHERE key IN ('assessment.tax_rate_bp', 'assessment.fee_per_line_cents')
+        """,
+        "ALTER TABLE assessments ADD COLUMN terms_revision INTEGER",
+        "ALTER TABLE assessments ADD COLUMN terms_day TEXT",
+        "ALTER TABLE assessments ADD COLUMN reason TEXT",
+        "ALTER TABLE assessments ADD COLUMN legacy_inputs TEXT",
+        """
+        CREATE VIEW declaration_pricing_inputs AS
+        SELECT d.id, json_array(d.fx_rate_micro, d.freight_cents, d.insurance_cents, d.other_costs_cents,
+            (SELECT json_group_array(json_array(id, heading_id, quantity_milli, unit_price_cents,
+                                                origin_country, preference_program_id, certificate_ref))
+             FROM (SELECT * FROM declaration_lines WHERE declaration_id = d.id ORDER BY line_no))
+        ) AS inputs FROM declarations d
+        """,
+        """
+        UPDATE assessments SET legacy_inputs = (
+            SELECT inputs FROM declaration_pricing_inputs WHERE id = assessments.declaration_id
+        ) WHERE state = 'final' AND superseded_by IS NULL
+        """,
+        "ALTER TABLE assessments ADD COLUMN fx_rate_micro INTEGER",
+        "ALTER TABLE declarations ADD COLUMN manual_fx INTEGER NOT NULL DEFAULT 0",
+        "UPDATE assessments SET terms_revision = (SELECT COALESCE(MAX(revision), 0) FROM pricing_terms)",
+        "ALTER TABLE payment_plans ADD COLUMN reassessed INTEGER NOT NULL DEFAULT 0",
+        """
+        UPDATE payment_plans SET reassessed = 1
+         WHERE cancelled_at IS NOT NULL AND cancel_reason = (
+            SELECT 'the charge was reassessed on ' || d.number || '; agree a new plan'
+              FROM assessments a JOIN declarations d ON d.id = a.declaration_id
+             WHERE a.id = payment_plans.assessment_id AND a.superseded_by IS NOT NULL
+         )
+        """,
+    ),
+)
+
+
 __all__ = [
     "MIGRATION_0007",
     "MIGRATION_0008",
@@ -320,4 +405,5 @@ __all__ = [
     "MIGRATION_0024",
     "MIGRATION_0025",
     "MIGRATION_0026",
+    "MIGRATION_0027",
 ]

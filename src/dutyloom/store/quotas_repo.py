@@ -169,6 +169,8 @@ class QuotasRepo:
         new_state = (
             QuotaState.EXHAUSTED.value if new_used == current.limit_quantity.milli else QuotaState.OPEN.value
         )
+        if current.state is QuotaState.CLOSED:
+            new_state = QuotaState.CLOSED.value
         touched = self.session.execute(
             """
             UPDATE quotas

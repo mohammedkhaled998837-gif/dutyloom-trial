@@ -276,7 +276,22 @@ class PlansRepo:
         self.session.record("payment_plan", plan_id, "close", {})
         return self.get(plan_id)
 
-    def cancel(self, plan_id: str, *, reason: str) -> PaymentPlan:
+    def needing_replacement(self) -> list[tuple[str, str]]:
+        """Current charges whose last plan was called off by reassessment."""
+        rows = self.session.query(
+            """
+            SELECT d.number, current.id
+              FROM assessments current JOIN declarations d ON d.id = current.declaration_id
+             WHERE current.state = 'final' AND current.superseded_by IS NULL AND d.state <> 'void'
+               AND (SELECT p.reassessed FROM payment_plans p
+                      JOIN assessments a ON a.id = p.assessment_id
+                     WHERE a.declaration_id = current.declaration_id
+                     ORDER BY a.version DESC LIMIT 1) = 1
+            """
+        )
+        return [(text_of(row, "number"), text_of(row, "id")) for row in rows]
+
+    def cancel(self, plan_id: str, *, reason: str, reassessed: bool = False) -> PaymentPlan:
         """Call the agreement off, keeping what was already paid on the record."""
         plan = self.get(plan_id)
         plan.require_not_cancelled()
@@ -287,8 +302,8 @@ class PlansRepo:
                 details={"plan": plan_id},
             )
         self.session.execute(
-            "UPDATE payment_plans SET cancelled_at = ?, cancel_reason = ? WHERE id = ?",
-            (format_instant(self.session.clock.now()), reason, plan_id),
+            "UPDATE payment_plans SET cancelled_at = ?, cancel_reason = ?, reassessed = ? WHERE id = ?",
+            (format_instant(self.session.clock.now()), reason, int(reassessed), plan_id),
         )
         self.session.record("payment_plan", plan_id, "cancel", {"reason": reason})
         return self.get(plan_id)

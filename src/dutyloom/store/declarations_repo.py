@@ -335,6 +335,18 @@ class DeclarationsRepo(DeclarationLinesBook):
         )
         return self.get(declaration_id)
 
+    def has_manual_fx(self, declaration_id: str) -> bool:
+        return bool(self.session.count("SELECT manual_fx FROM declarations WHERE id = ?", (declaration_id,)))
+
+    def manual_fx_reason(self, declaration: Declaration) -> str | None:
+        if self.has_manual_fx(declaration.id):
+            rate = declaration.to_dict()["fx_rate"]
+            return f"Manual FX override via set-costs for {declaration.currency} at {rate}"
+        return None
+
+    def clear_manual_fx(self, declaration_id: str) -> None:
+        self.session.execute("UPDATE declarations SET manual_fx = 0 WHERE id = ?", (declaration_id,))
+
     def update_costs(
         self,
         declaration_id: str,
@@ -343,13 +355,14 @@ class DeclarationsRepo(DeclarationLinesBook):
         insurance_cents: int,
         other_costs_cents: int,
         fx_rate_micro: int,
+        manual_fx: bool = False,
     ) -> Declaration:
         self.get(declaration_id)
         self.session.execute(
             """
             UPDATE declarations
                SET freight_cents = ?, insurance_cents = ?, other_costs_cents = ?,
-                   fx_rate_micro = ?, updated_at = ?
+                   fx_rate_micro = ?, manual_fx = manual_fx OR ?, updated_at = ?
              WHERE id = ?
             """,
             (
@@ -357,6 +370,7 @@ class DeclarationsRepo(DeclarationLinesBook):
                 insurance_cents,
                 other_costs_cents,
                 fx_rate_micro,
+                int(manual_fx),
                 format_instant(self.session.clock.now()),
                 declaration_id,
             ),

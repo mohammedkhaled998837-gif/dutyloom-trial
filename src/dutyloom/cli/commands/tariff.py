@@ -19,6 +19,22 @@ def tariff_group() -> None:
     """Add and inspect tariff headings."""
 
 
+def _require_rates(basis_parsed: DutyBasis, ad_valorem: str | None, specific: str | None) -> None:
+    # A missing rate used to be stored as zero, which is the same row an exemption is: a shipment
+    # worth ten thousand was cleared for nothing and nothing said so (defect 18). The rate the
+    # basis needs is now asked for, and an exemption is written as one.
+    needs_rate = basis_parsed in {DutyBasis.AD_VALOREM, DutyBasis.COMPOUND_MAX, DutyBasis.COMPOUND_MIN}
+    needs_amount = basis_parsed in {DutyBasis.SPECIFIC, DutyBasis.COMPOUND_MAX, DutyBasis.COMPOUND_MIN}
+    if needs_rate and ad_valorem is None:
+        raise click.UsageError(
+            f"a {basis_parsed.value} heading needs --ad-valorem: write 0% when the heading is an exemption"
+        )
+    if needs_amount and specific is None:
+        raise click.UsageError(
+            f"a {basis_parsed.value} heading needs --specific: write 0 when the heading is a free one"
+        )
+
+
 @tariff_group.command("add")
 @click.option("--code", required=True, help="Heading code, unique in the schedule.")
 @click.option("--description", required=True)
@@ -64,19 +80,7 @@ def tariff_add(
     """Add one heading to the schedule."""
     app = app_of(ctx)
     basis_parsed = DutyBasis.parse(basis, field="duty basis")
-    # A missing rate used to be stored as zero, which is the same row an exemption is: a shipment
-    # worth ten thousand was cleared for nothing and nothing said so (defect 18). The rate the
-    # basis needs is now asked for, and an exemption is written as one.
-    needs_rate = basis_parsed in {DutyBasis.AD_VALOREM, DutyBasis.COMPOUND_MAX, DutyBasis.COMPOUND_MIN}
-    needs_amount = basis_parsed in {DutyBasis.SPECIFIC, DutyBasis.COMPOUND_MAX, DutyBasis.COMPOUND_MIN}
-    if needs_rate and ad_valorem is None:
-        raise click.UsageError(
-            f"a {basis_parsed.value} heading needs --ad-valorem: write 0% when the heading is an exemption"
-        )
-    if needs_amount and specific is None:
-        raise click.UsageError(
-            f"a {basis_parsed.value} heading needs --specific: write 0 when the heading is a free one"
-        )
+    _require_rates(basis_parsed, ad_valorem, specific)
     # A restricted heading needs an authority; the writer refuses one without it, so the rule
     # is not repeated here.
     draft = HeadingDraft(
@@ -149,6 +153,10 @@ def tariff_show(ctx: click.Context, code: str) -> int:
 @click.argument("code")
 @click.option("--ad-valorem", default=None, help="New ad valorem rate, e.g. 15%.")
 @click.option("--specific", default=None, help="New specific rate per unit.")
+@click.option("--basis", type=click.Choice([basis.value for basis in DutyBasis]))
+@click.option("--min-duty", help="New minimum duty per line.")
+@click.option("--max-duty", help="New maximum duty per line.")
+@click.option("--de-minimis", help="New threshold for exemption.")
 @click.option("--restricted", is_flag=True, help="Mark the heading restricted.")
 @click.option(
     "--confirm-free",
@@ -162,6 +170,10 @@ def tariff_set_duty(
     code: str,
     ad_valorem: str | None,
     specific: str | None,
+    basis: str | None,
+    min_duty: str | None,
+    max_duty: str | None,
+    de_minimis: str | None,
     restricted: bool,
     confirm_free: bool,
     dry_run: bool,
@@ -170,6 +182,9 @@ def tariff_set_duty(
     app = app_of(ctx)
     with app.write() as repos:
         heading = repos.tariff.require_by_code(require_code(code, field="heading code"))
+        parsed = DutyBasis.parse(basis, field="duty basis") if basis else heading.basis
+        if parsed != heading.basis:
+            _require_rates(parsed, ad_valorem, specific)
         # Making a heading free is a decision, not a typo to be discovered by the next shipment:
         # a rate that was charged and is now zero has to be asked for by name (defect 18).
         going_free = (
@@ -189,6 +204,10 @@ def tariff_set_duty(
                 ad_valorem_rate_bp=Rate.parse(ad_valorem).basis_points if ad_valorem else None,
                 specific_rate_cents=Money.parse(specific).cents if specific else None,
                 restricted=True if restricted else None,
+                basis=parsed,
+                min_duty_cents=Money.parse(min_duty).cents if min_duty else None,
+                max_duty_cents=Money.parse(max_duty).cents if max_duty else None,
+                de_minimis_cents=Money.parse(de_minimis).cents if de_minimis else None,
             ),
         )
     detail = updated.to_dict()

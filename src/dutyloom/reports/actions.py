@@ -282,6 +282,19 @@ def _bonds(repos: Repos, moment: datetime) -> list[Action]:
 
 def _instalments(repos: Repos, today: date) -> list[Action]:
     rows: list[Action] = []
+    for number, assessment_id in repos.plans.needing_replacement():
+        balance = repos.assessments.remaining_cents(assessment_id)
+        if balance > 0:
+            rows.append(
+                Action(
+                    kind="plan_needed",
+                    reference=number,
+                    priority=Priority.DUE_SOON,
+                    due_on=None,
+                    amount=Money(balance),
+                    detail=f"{number} needs a new payment plan after reassessment",
+                )
+            )
     for plan in repos.plans.all_open():
         for instalment in plan.overdue(today):
             rows.append(

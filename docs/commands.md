@@ -161,6 +161,9 @@ Exit: 0 quoted; 2 a bad row or a file that cannot be read.
 
 ### `dutyloom tariff quote`
 
+This prices a hypothetical line under the current schedule. For an amendment, use
+`declaration quote --declaration NUMBER` to see the original schedule applied to the edited lines.
+
 What one line of goods would be charged, before there is a declaration.
 
 A trader rings before the goods ship: five hundred of something from a named origin, and is it worth
@@ -207,7 +210,10 @@ Exit: 0 answered; 2 unknown code.
 
 ### `dutyloom tariff set-duty`
 
-Change a heading's duty terms.
+Record new duty terms from the time of the change. Earlier terms remain available for
+corrections. Use `--ad-valorem`, `--specific`, `--min-duty`, `--max-duty` or `--de-minimis`
+to change the corresponding terms. Omitted terms keep their values. When changing `--basis`,
+provide the rates that the new basis requires.
 
 Setting a heading that charges a rate to 0% needs `--confirm-free`: making goods free is a
 decision, and the desk should not discover it on the next shipment.
@@ -326,6 +332,11 @@ trail.
 Exit: 0 reopened; 2 not closed, period ended, no reason, or unknown quota.
 
 ### `dutyloom quota usage`
+
+An amendment keeps the existing draw up to the corrected quantity. Additional units
+can use room left in the original period even after it has ended. Reducing the quantity
+returns excess units to that period. Room freed by another filing does not reprice
+units already charged at the full rate.
 
 One quota with the declarations that took room off it, newest first: each line's declaration, its
 state, the trader, the heading, the quantity and the duty. The utilisation report says how much of a
@@ -704,20 +715,14 @@ declaration, or a declaration that is no longer a draft.
 
 ### `dutyloom declaration edit-line`
 
-Change a line's quantity, price, origin or description while the declaration is still a draft. A
-quantity read off the invoice wrong, a price that arrived in another currency, an origin typed from
-the packing list: the answer is not to delete the line and type it again, because the re-typed line
-lands at the end of the list and the licence and preference references already set on it have to be
-set again. The edit keeps the line where it is and everything about it that was not changed.
+Change a line's quantity, price, origin, description or `--heading` on a draft or amendment.
+A replacement heading uses its terms at first lodgement. The edit keeps the line in place
+and preserves fields you leave out. To correct a lodged declaration, first open it with
+`declaration amend`.
 
-Nothing may change once the declaration is lodged: the assessment was made from those numbers, and
-the way to change a lodged declaration is `declaration amend`, which supersedes the assessment rather
-than editing the facts under it.
+`--dry-run` previews the edit and rolls it back.
 
-`--dry-run` changes the line and rolls it back.
-
-Exit: 0 changed; 2 nothing to change, a zero quantity, a negative price, or a declaration that is no
-longer a draft.
+Exit: 0 changed, 2 for an invalid edit or a declaration that is no longer editable.
 
 ### `dutyloom declaration discard`
 
@@ -804,6 +809,8 @@ a second round trip. Each check carries its own `ok` and a detail line, and `fai
 Exit: 0 ready; 1 not ready, with the checks that failed; 2 unknown declaration.
 
 ### `dutyloom declaration history`
+
+The `reason` on an assessment identifies a manual exchange rate set for that version.
 
 Everything that happened to one declaration, oldest first: the audit events with their actor, and
 every assessment version with its state, its total and which version superseded it. The state on a
@@ -897,8 +904,9 @@ Exit: 0 lodged; 2 guard failed.
 
 `--dry-run` answers the three questions the lodge decides, without writing: the
 readiness checks, the charge the builder would raise, and the quota each line would
-draw on against the room left today. A short quota makes `would_lodge` false, which
-is the answer the lodge itself would give.
+draw on in the applicable period. A short quota sets `quota_short` and leaves
+`would_lodge` to the readiness checks. The remaining units use the applicable
+preference or normal duty.
 
 `--lodged-at` is the instant the paperwork says the declaration went in. The desk
 types up yesterday's file this morning, and a lodgement stamped with the wall clock
@@ -906,9 +914,26 @@ puts March's declaration in December: that month then reports the money as colle
 without the charge it was collected against. The assessment carries the same instant,
 so the charge and the lodgement never disagree.
 
-Lodgement uses the exchange rate in force at that instant, including on a backdated file.
-If the draft used another rate, the notice names both rates. Without an effective rate,
-lodgement is refused. The dry run uses the same instant without changing the draft.
+The first lodgement selects the exchange rate at that instant unless `set-costs`
+supplied one. If a draft rate changes automatically, the notice names both rates.
+A dry run uses the same instant without changing the draft.
+
+Every later assessment keeps the first lodgement's heading terms and limits, tax,
+per-line fee, exchange rate, preference eligibility date and quota period. The correction
+has its own posting time. A later schedule change never changes a word-only correction.
+For example, 10 units at 1,000 and 10% duty cost 1,000 in duty. Correcting the count
+to 9 costs 900 in duty even if the heading now charges 20%.
+
+The first assessment records the desk day and the last schedule revision then available.
+When paperwork predates the available records, the first recorded terms are used with
+a notice. Migration retains the schedule and settings found at upgrade as the first
+known terms and marks their earlier history unknown. For an old bill with unchanged
+pricing inputs, the recorded amounts stand. Changed inputs use the migration snapshot
+where earlier history is unavailable.
+
+This convention follows Regulation (EU) No 952/2013, Articles 77(2) and 85(1).
+Other countries have their own laws.
+
 Recorded events may be dated through today on the desk calendar. For report windows,
 an explicit ending instant is excluded. An ending date includes that entire local day.
 
@@ -923,10 +948,14 @@ Exit: 0 changed; 2 wrong state.
 
 ### `dutyloom declaration amend`
 
-Amend a lodged declaration and reassess it. An amendment supersedes the version a payment
-plan was agreed against, so any open plan on the old version is called off with that
-reason: a schedule for a charge that has changed is not the agreement the client made.
-Agree a new plan against the new version.
+Open a lodged declaration for correction. Lodge it again to issue the next assessment.
+Quantity and price changes use the original terms. A new line or corrected heading uses
+the heading's terms at first lodgement. A heading or program first recorded after that
+filing has no terms for the correction and cannot be priced.
+
+Reassessment cancels an open payment plan on the superseded charge. `report actions`
+shows `plan_needed` with the remaining balance until the charge is settled or a new plan
+is agreed.
 
 `--dry-run` opens the amendment and rolls it back.
 
@@ -966,7 +995,17 @@ script can gate a lodgement on it.
 
 Exit: 0 every check passed; 1 something failed; 2 the declaration is not open.
 
+### `dutyloom declaration quote`
+
+`--declaration NUMBER` gives the same read-only quote as `declaration preview`,
+including the applicable quota and any manual exchange rate.
+
+Exit: 0 quoted, 2 if the declaration is not editable or cannot be priced.
+
 ### `dutyloom declaration preview`
+
+For an amendment this uses the first lodgement terms and includes the declaration's
+existing quota draw. The preview, quote and lodgement calculate the same charge.
 
 What the declaration would be charged if it were lodged now: the same valuation, preference,
 quota and rate code the real assessment runs, with the side effects switched off. Quotas are not
@@ -2117,6 +2156,8 @@ Exit: 0 answered.
 
 ### `dutyloom data import-tariff`
 
+An imported heading starts its dated history just like one entered with `tariff add`.
+
 Import a tariff schedule from CSV. `--dry-run` reads and validates the file and reports what it
 would import, leaving the schedule untouched.
 
@@ -2124,7 +2165,8 @@ Exit: 0 imported; 1 rows skipped; 2 bad file.
 
 ### `dutyloom data import-lines`
 
-Import declaration lines from CSV into a draft declaration. Required columns:
+Import declaration lines from CSV into a draft or amendment. Lines added to an
+amendment use the first lodgement schedule. Required columns:
 `heading`, `description`, `quantity`, `unit_price`, `origin`; optional:
 `program`, `certificate`, `licence`. All-or-nothing: a bad row leaves the
 declaration unchanged. `--dry-run` validates every row and reports the count, then rolls back, so a
@@ -2199,7 +2241,8 @@ plan never promises a batch the run would refuse.
 
 ### `dutyloom data import-declarations`
 
-Create one draft declaration per row of a CSV file.
+Create one draft declaration per row of a CSV file. Lodging an imported draft selects
+the same terms as lodging a draft entered by hand.
 
 The required columns are `number`, `shipment` and `currency`; `freight`, `insurance`, `other_costs`
 and `notes` are optional. Every row is checked before any of them is written: a number that appears
@@ -2345,7 +2388,8 @@ or neither named.
 
 ### `dutyloom config set-tax-rate`
 
-Set the tax rate.
+Record the tax rate from the time of the change. The tax base is customs value plus duty.
+Earlier filings keep their original rate through corrections, including after `config unset`.
 
 `--dry-run` sets the rate and rolls it back.
 
@@ -2353,7 +2397,8 @@ Exit: 0 changed; 2 invalid rate.
 
 ### `dutyloom config set-fee`
 
-Set the per-line fee.
+Record the per-line fee from the time of the change. Each line of a correction,
+including a new line, uses the fee in force at first lodgement.
 
 `--dry-run` sets the fee and rolls it back.
 
@@ -2475,7 +2520,10 @@ Exit: 0 changed; 2 no licence with that reference for this heading and day.
 ### `dutyloom declaration set-costs`
 
 Correct freight, insurance, other costs or the fx rate on a draft or amended
-declaration. Costs left out keep their current value.
+declaration. Costs left out keep their current value. `--fx-rate` explicitly overrides
+the rate for the next assessment. That version records the override as its `reason`,
+visible in `declaration history`. Subsequent corrections keep the corrected rate
+unless another explicit override replaces it.
 
 `--dry-run` changes the costs and rolls them back.
 
@@ -3725,6 +3773,10 @@ Options: `--trader CODE` narrows to one trader, `--expiring-days N` sets the war
 Exit: 0 read.
 
 ### `dutyloom report actions`
+
+A `plan_needed` row names the declaration and current unpaid amount after reassessment
+cancels its payment plan. It has `due_soon` priority. A replacement plan or full
+settlement clears the row.
 
 Transits due within seven desk days are due soon. A transit past its deadline
 blocks until its outcome is recorded. An expired bond with drawings or unresolved

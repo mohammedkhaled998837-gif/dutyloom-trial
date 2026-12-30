@@ -200,6 +200,7 @@ class DeclarationLinesBook:
         line_id: str,
         *,
         description: str | None = None,
+        heading_id: str | None = None,
         quantity: Quantity | None = None,
         unit_price: Money | None = None,
         origin_country: str | None = None,
@@ -209,11 +210,12 @@ class DeclarationLinesBook:
         self.session.execute(
             """
             UPDATE declaration_lines
-               SET description = ?, quantity_milli = ?, unit_price_cents = ?,
+               SET heading_id = ?, description = ?, quantity_milli = ?, unit_price_cents = ?,
                    origin_country = ?, updated_at = ?
              WHERE id = ?
             """,
             (
+                heading_id or current.heading_id,
                 current.description if description is None else description,
                 current.quantity.milli if quantity is None else quantity.milli,
                 current.unit_price.cents if unit_price is None else unit_price.cents,
@@ -227,6 +229,7 @@ class DeclarationLinesBook:
             line_id,
             "update",
             {
+                "heading_id": heading_id or current.heading_id,
                 "quantity_milli": (current.quantity if quantity is None else quantity).milli,
                 "unit_price_cents": (current.unit_price if unit_price is None else unit_price).cents,
             },

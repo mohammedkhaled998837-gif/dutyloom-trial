@@ -19,6 +19,7 @@ from dutyloom.quantity import Quantity
 @click.option("--declaration", "number", required=True)
 @click.option("--line", "line_id", required=True)
 @click.option("--description", default=None)
+@click.option("--heading", help="Correct the tariff heading.")
 @click.option("--quantity", default=None)
 @click.option("--unit-price", default=None)
 @click.option("--origin", "origin_country", default=None)
@@ -29,12 +30,13 @@ def declaration_edit_line(
     number: str,
     line_id: str,
     description: str | None,
+    heading: str | None,
     quantity: str | None,
     unit_price: str | None,
     origin_country: str | None,
     dry_run: bool,
 ) -> int:
-    """Change a line's quantity, price, origin or description before it is lodged."""
+    """Correct a line's heading, quantity, price, origin or description on a draft or amendment."""
     app = app_of(ctx)
     with app.write() as repos:
         declaration = require_declaration(repos, number)
@@ -46,6 +48,7 @@ def declaration_edit_line(
                 declaration.id,
                 line_id,
                 description=description,
+                heading_id=repos.tariff.require_by_code(heading).id if heading is not None else None,
                 quantity=Quantity.parse(quantity) if quantity is not None else None,
                 unit_price=Money.parse(unit_price) if unit_price is not None else None,
                 origin_country=origin_country,
