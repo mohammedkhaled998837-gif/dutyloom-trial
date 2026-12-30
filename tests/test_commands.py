@@ -408,11 +408,14 @@ class TestSweep:
         )
         result = cli("data", "sweep", "--dry-run")
         assert result.payload is not None
-        # The plan is the run, undone: it names the bond the run would expire, and the bond is
-        # still active afterwards because the savepoint took the change back.
+        # The plan is the run, undone: it names the bond the run would expire. The list reads
+        # expired from the date either way, so the proof is that the run still has it to change.
         assert result.payload["changed"] == 1
         assert result.payload["expired_bonds"][0]["reference"] == "B-OLD"
-        assert cli("bond", "list").rows()[0]["state"] == "active"
+        run = cli("data", "sweep").payload
+        assert run is not None
+        assert run["changed"] == 1
+        assert run["expired_bonds"][0]["reference"] == "B-OLD"
 
     def test_sweep_is_idempotent(self, cli: Callable[..., CliResult], seeded: dict[str, str]) -> None:
         cli(
