@@ -129,8 +129,8 @@ class InterestReport:
 
 def month_days(window: MonthWindow, today: date) -> tuple[date, date]:
     """The part of the month that has actually happened, for a month still running."""
-    start = day_of(window.starts_at)
-    last = day_of(window.ends_at) - timedelta(days=1)
+    start = day_of(window.starts_at, window.tz)
+    last = day_of(window.ends_at, window.tz) - timedelta(days=1)
     end = min(last, today)
     # A month that has not started yet has no days inside it: clamp so the caller gets an
     # empty span instead of an end before the start, which would read as negative interest.

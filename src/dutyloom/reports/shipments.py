@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.spec.enums import ShipmentStatus
 from dutyloom.spec.shipments import Shipment
@@ -260,6 +261,7 @@ def _line_for(repos: Repos, shipment: Shipment, now: datetime, stuck_days: int) 
         for declaration in open_count
         if declaration.state.value in {"draft", "lodged", "assessed", "paid", "on_hold", "amended"}
     )
+    days_since_arrival = elapsed_days(shipment.arrival_at, now, repos.session.timezone)
     return ShipmentLine(
         reference=shipment.reference,
         trader=repos.traders.get(shipment.trader_id).code,
@@ -267,11 +269,11 @@ def _line_for(repos: Repos, shipment: Shipment, now: datetime, stuck_days: int) 
         port=shipment.port_code,
         arrival_at=shipment.arrival_at,
         status=shipment.status.value,
-        days_since_arrival=max(0, (now - shipment.arrival_at).days),
+        days_since_arrival=days_since_arrival,
         open_declarations=open_declarations,
         stuck=is_stuck(
             status=shipment.status.value,
-            days_since_arrival=max(0, (now - shipment.arrival_at).days),
+            days_since_arrival=days_since_arrival,
             open_declarations=open_declarations,
             stuck_days=stuck_days,
         ),

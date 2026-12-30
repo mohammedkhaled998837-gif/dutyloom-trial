@@ -11,6 +11,7 @@ so a new call cannot arrive unnoticed and a fixed one can be struck off the list
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "dutyloom"
@@ -48,3 +49,52 @@ class TestTheRatchet:
         assert "def day_of(" in clock
         assert "def elapsed_days(" in clock
         assert "def day_window(" in clock
+
+
+def _instant(node: ast.expr) -> bool:
+    """Recognise the desk clock and timestamp fields without flagging date subtraction."""
+    if isinstance(node, ast.Name):
+        return node.id == "now"
+    if isinstance(node, ast.Attribute):
+        return node.attr.endswith("_at")
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "now"
+
+
+def _bad_day_counts(source: str) -> list[int]:
+    found: list[int] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr == "days":
+            delta = node.value
+            if (
+                isinstance(delta, ast.BinOp)
+                and isinstance(delta.op, ast.Sub)
+                and (_instant(delta.left) or _instant(delta.right))
+            ):
+                found.append(node.lineno)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "elapsed_days"
+            and len(node.args) < 3
+            and not any(arg.arg == "tz" for arg in node.keywords)
+        ):
+            found.append(node.lineno)
+    return found
+
+
+def test_guard_distinguishes_instants_from_calendar_dates() -> None:
+    assert _bad_day_counts("(now - start).days") == [1]
+    assert _bad_day_counts("(row.released_at - row.lodged_at).days") == [1]
+    assert _bad_day_counts("elapsed_days(start, end)") == [1]
+    assert _bad_day_counts("elapsed_days(start, end, tz=zone)") == []
+    assert _bad_day_counts("(day_of(end, tz) - day_of(now, tz)).days") == []
+    assert _bad_day_counts("(today - instalment.due_on).days") == []
+
+
+def test_instant_counts_use_the_desk_calendar() -> None:
+    violations = [
+        f"{path.relative_to(SRC)}:{line}"
+        for path in sorted(SRC.rglob("*.py"))
+        for line in _bad_day_counts(path.read_text(encoding="utf-8"))
+    ]
+    assert not violations, f"count desk days with an explicit time zone at {violations}"

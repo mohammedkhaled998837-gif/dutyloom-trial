@@ -14,9 +14,10 @@ transition out of it closes it. An episode still open is counted with its age so
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
+from dutyloom.clock import UTC, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.spec.common import optional_text_of
 from dutyloom.store.audit_repo import AuditFilter
@@ -34,6 +35,7 @@ class Inspection:
     reason: str
     held_at: datetime
     released_at: datetime | None
+    tz: tzinfo = UTC
 
     def to_dict(self, *, now: datetime) -> dict[str, Any]:
         end = self.released_at or now
@@ -43,7 +45,7 @@ class Inspection:
             "reason": self.reason,
             "held_at": self.held_at.isoformat(),
             "released_at": self.released_at.isoformat() if self.released_at else None,
-            "days": max(0, (end - self.held_at).days),
+            "days": elapsed_days(self.held_at, end, self.tz),
             "open": self.released_at is None,
         }
 
@@ -132,6 +134,7 @@ def _episodes(repos: Repos, number: str, trader: str) -> list[Inspection]:
                 reason=str(event.payload.get("reason") or ""),
                 held_at=event.at,
                 released_at=None,
+                tz=repos.session.timezone,
             )
         elif event.action == "hold_cleared" and open_episode is not None:
             open_episode.released_at = event.at

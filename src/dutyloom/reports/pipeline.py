@@ -10,9 +10,10 @@ waiting in, with the age of the oldest file in each stage.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
+from dutyloom.clock import UTC, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.spec.declarations import Declaration
@@ -123,9 +124,9 @@ class PipelineReport:
         }
 
 
-def idle_days(declaration: Declaration, now: datetime) -> int:
+def idle_days(declaration: Declaration, now: datetime, tz: tzinfo = UTC) -> int:
     """Days since the declaration last changed state, never negative."""
-    return max(0, (now - declaration.updated_at).days)
+    return elapsed_days(declaration.updated_at, now, tz)
 
 
 def build(repos: Repos, *, trader_id: str | None = None, stuck_days: int = STUCK_DAYS) -> PipelineReport:
@@ -136,6 +137,7 @@ def build(repos: Repos, *, trader_id: str | None = None, stuck_days: int = STUCK
     stage a file is *in* is the one that decides who has to act next.
     """
     now = repos.session.clock.now()
+    tz = repos.session.timezone
     declarations = repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=None))
     by_state: dict[DeclarationState, list[Declaration]] = {}
     stuck: list[StuckLine] = []
@@ -143,7 +145,7 @@ def build(repos: Repos, *, trader_id: str | None = None, stuck_days: int = STUCK
         if declaration.state not in OPEN_STATES:
             continue
         by_state.setdefault(declaration.state, []).append(declaration)
-        age = idle_days(declaration, now)
+        age = idle_days(declaration, now, tz)
         if age >= stuck_days:
             trader = repos.traders.get(declaration.trader_id)
             stuck.append(
@@ -165,7 +167,7 @@ def build(repos: Repos, *, trader_id: str | None = None, stuck_days: int = STUCK
             Stage(
                 state=state.value,
                 count=len(members),
-                oldest_days=max((idle_days(declaration, now) for declaration in members), default=0),
+                oldest_days=max((idle_days(declaration, now, tz) for declaration in members), default=0),
                 outstanding=running,
             )
         )
@@ -178,7 +180,7 @@ def build(repos: Repos, *, trader_id: str | None = None, stuck_days: int = STUCK
     )
 
 
-def oldest_of(members: list[Declaration], now: datetime) -> str | None:
+def oldest_of(members: list[Declaration], now: datetime, tz: tzinfo = UTC) -> str | None:
     """The declaration that has waited longest, so the row names the file to open first.
 
     A count says there is a queue and a day count says how bad it is; the number is what gets
@@ -187,7 +189,7 @@ def oldest_of(members: list[Declaration], now: datetime) -> str | None:
     """
     if not members:
         return None
-    return min(members, key=lambda member: (-idle_days(member, now), member.number)).number
+    return min(members, key=lambda member: (-idle_days(member, now, tz), member.number)).number
 
 
 def stage_counts(members: list[Declaration]) -> tuple[tuple[str, int], ...]:
@@ -231,6 +233,7 @@ def traders_of(
     are. Sorted by the money parked rather than the count, because the file that matters is the
     one holding the most duty, not the one that happens to be the third of three.
     """
+    tz = repos.session.timezone
     buckets: dict[str, list[Declaration]] = {}
     for members in by_state.values():
         for declaration in members:
@@ -239,10 +242,10 @@ def traders_of(
         TraderPipeline(
             trader=repos.traders.get(trader_id).code,
             open_count=len(members),
-            stuck=sum(1 for member in members if idle_days(member, now) >= stuck_days),
-            oldest_days=max((idle_days(member, now) for member in members), default=0),
+            stuck=sum(1 for member in members if idle_days(member, now, tz) >= stuck_days),
+            oldest_days=max((idle_days(member, now, tz) for member in members), default=0),
             outstanding=Money(sum(outstanding_for(repos, member).cents for member in members)),
-            oldest_declaration=oldest_of(members, now),
+            oldest_declaration=oldest_of(members, now, tz),
             by_stage=stage_counts(members),
             money_by_stage=money_by_stage(repos, members),
         )

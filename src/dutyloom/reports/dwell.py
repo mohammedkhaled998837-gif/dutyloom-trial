@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import format_instant, parse_instant
+from dutyloom.clock import elapsed_days, format_instant, parse_instant
 from dutyloom.domain.context import Repos
 from dutyloom.spec.enums import ShipmentStatus
 from dutyloom.store.shipments_repo import ShipmentFilter
@@ -96,7 +96,7 @@ def build(repos: Repos, *, limit: int | None = None) -> DwellReport:
                     trader=row.trader,
                     arrival_at=row.arrival_at,
                     released_at=row.released_at,
-                    days=max(0, (row.released_at - row.arrival_at).days),
+                    days=elapsed_days(row.arrival_at, row.released_at, repos.session.timezone),
                 )
             )
         else:
@@ -106,7 +106,7 @@ def build(repos: Repos, *, limit: int | None = None) -> DwellReport:
                     trader=row.trader,
                     arrival_at=row.arrival_at,
                     released_at=None,
-                    days=max(0, (now - row.arrival_at).days),
+                    days=elapsed_days(row.arrival_at, now, repos.session.timezone),
                 )
             )
     cleared.sort(key=lambda row: (-row.days, row.shipment))

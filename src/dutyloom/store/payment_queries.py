@@ -11,7 +11,7 @@ from __future__ import annotations
 from dutyloom.money import Money
 from dutyloom.spec.billing import Payment
 from dutyloom.store.db import Session
-from dutyloom.store.sql import limit_tail
+from dutyloom.store.sql import like_pattern, limit_tail
 
 PAYMENT_COLUMNS = (
     "id, trader_id, amount_cents, method, reference, received_at, notes, created_at, "
@@ -73,8 +73,8 @@ class PaymentQueries:
         clauses: list[str] = []
         params: list[object] = []
         if reference is not None and reference.strip():
-            clauses.append("p.reference LIKE ?")
-            params.append(f"%{reference.strip()}%")
+            clauses.append("p.reference LIKE ? ESCAPE '\\'")
+            params.append(like_pattern(reference.strip()))
         if amount_cents is not None:
             clauses.append("p.amount_cents = ?")
             params.append(amount_cents)

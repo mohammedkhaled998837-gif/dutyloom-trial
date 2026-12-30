@@ -201,6 +201,10 @@ class TransitMovement:
     created_at: datetime
     updated_at: datetime
 
+    def days_left(self, now: datetime, tz: tzinfo) -> int:
+        """Signed desk days to the deadline. Zero can still mean overdue."""
+        return (day_of(self.deadline_at, tz) - day_of(now, tz)).days
+
     def is_overdue(self, instant: datetime) -> bool:
         return self.state is TransitState.OPEN and instant > self.deadline_at
 

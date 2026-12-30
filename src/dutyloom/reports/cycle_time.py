@@ -17,17 +17,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from typing import Any
 
-from dutyloom.clock import UTC, elapsed_days
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.spec.declarations import Declaration
 from dutyloom.store.declarations_repo import DeclarationFilter
 
 __all__ = ["CycleTime", "Stage", "build"]
-
-
-def _days(start: datetime, end: datetime, tz: tzinfo = UTC) -> int:
-    """Whole desk days between two instants, never negative."""
-    return elapsed_days(start, end, tz)
 
 
 @dataclass
@@ -133,6 +128,7 @@ def build(
     """
     declarations = repos.declarations.all(DeclarationFilter(trader_id=trader_id, limit=limit))
     now = repos.session.clock.now()
+    tz = repos.session.timezone
     report = CycleTime(
         draft_to_lodged=Stage(name="draft_to_lodged"),
         lodged_to_released=Stage(name="lodged_to_released"),
@@ -147,7 +143,7 @@ def build(
             continue
         if until is not None and declaration.created_at > until:
             continue
-        _measure(report, declaration, now=now)
+        _measure(report, declaration, now=now, tz=tz)
         code = repos.traders.get(declaration.trader_id).code
         cycle = per_trader.get(code)
         if cycle is None:
@@ -165,6 +161,7 @@ def build(
             ),
             declaration,
             now=now,
+            tz=tz,
         )
         if declaration.lodged_at is not None:
             rows.append(
@@ -172,7 +169,7 @@ def build(
                     "declaration": declaration.number,
                     "trader": repos.traders.get(declaration.trader_id).code,
                     "state": declaration.state.value,
-                    "waiting_days": _days(declaration.created_at, declaration.released_at or now),
+                    "waiting_days": elapsed_days(declaration.created_at, declaration.released_at or now, tz),
                 }
             )
     rows.sort(key=lambda row: int(row["waiting_days"]), reverse=True)
@@ -185,21 +182,17 @@ def build(
     return report
 
 
-def _measure(report: CycleTime, declaration: Declaration, *, now: datetime) -> None:
+def _measure(report: CycleTime, declaration: Declaration, *, now: datetime, tz: tzinfo) -> None:
     """Add one declaration to every stage it has reached."""
-    if declaration.lodged_at is not None:
-        report.draft_to_lodged.add(
-            _days(declaration.created_at, declaration.lodged_at),
-            finished=True,
+    lodged = declaration.lodged_at
+    released = declaration.released_at if lodged is not None else None
+    report.draft_to_lodged.add(
+        elapsed_days(declaration.created_at, lodged or now, tz), finished=lodged is not None
+    )
+    if lodged is not None:
+        report.lodged_to_released.add(
+            elapsed_days(lodged, released or now, tz), finished=released is not None
         )
-    else:
-        report.draft_to_lodged.add(_days(declaration.created_at, now), finished=False)
-    if declaration.lodged_at is not None:
-        if declaration.released_at is not None:
-            report.lodged_to_released.add(
-                _days(declaration.lodged_at, declaration.released_at), finished=True
-            )
-            report.end_to_end.add(_days(declaration.created_at, declaration.released_at), finished=True)
-            return
-        report.lodged_to_released.add(_days(declaration.lodged_at, now), finished=False)
-    report.end_to_end.add(_days(declaration.created_at, now), finished=False)
+    report.end_to_end.add(
+        elapsed_days(declaration.created_at, released or now, tz), finished=released is not None
+    )

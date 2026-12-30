@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from dutyloom.clock import day_of
+from dutyloom.clock import day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.ledger import balance_for
 from dutyloom.money import Money
@@ -207,7 +207,7 @@ def build(repos: Repos) -> HoldReport:
                 trader=trader.code,
                 reason=declaration.hold_reason or "",
                 resume_state=(declaration.resume_state or ""),
-                age_days=max(0, (now - since).days),
+                age_days=elapsed_days(since, now, tz),
                 outstanding=outstanding,
                 review_by=review_by,
                 overdue_days=overdue_days,

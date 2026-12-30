@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from dutyloom.clock import day_of
+from dutyloom.clock import day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.domain.staleness import stale_declarations
 from dutyloom.ledger.balances import balance_for, interest_for
@@ -200,7 +200,9 @@ def _held_declarations(repos: Repos, now: datetime) -> list[Exception_]:
     """
     items: list[Exception_] = []
     for declaration in repos.declarations.all(DeclarationFilter(state=DeclarationState.ON_HOLD, limit=None)):
-        held_for = (now - declaration.held_at).days if declaration.held_at else 0
+        held_for = (
+            elapsed_days(declaration.held_at, now, repos.session.timezone) if declaration.held_at else 0
+        )
         items.append(
             Exception_(
                 kind="declaration_on_hold",
@@ -220,7 +222,7 @@ def _open_refund_claims(repos: Repos, now: datetime) -> list[Exception_]:
     """
     items: list[Exception_] = []
     for claim in repos.refunds.open_claims():
-        age = (now - claim.opened_at).days
+        age = elapsed_days(claim.opened_at, now, repos.session.timezone)
         items.append(
             Exception_(
                 kind="refund_open",

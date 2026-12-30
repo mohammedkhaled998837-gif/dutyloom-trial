@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import day_of
+from dutyloom.clock import day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.ledger.balances import interest_for
 from dutyloom.money import Money
@@ -97,7 +97,7 @@ def build(repos: Repos) -> DisputeReport:
                 trader=trader.code,
                 amount=assessment.total,
                 reason=dispute.reason,
-                age_days=max(0, (now - dispute.opened_at).days),
+                age_days=elapsed_days(dispute.opened_at, now, repos.session.timezone),
                 opened_by=dispute.opened_by,
                 frozen_interest=_frozen_interest(repos, assessment, declaration, now),
             )

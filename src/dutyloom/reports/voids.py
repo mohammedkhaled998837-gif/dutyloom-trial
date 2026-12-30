@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.reports.write_offs import UNSTATED as FOLD_UNSTATED
@@ -129,7 +130,7 @@ def build(repos: Repos, *, trader_id: str | None = None, limit: int | None = Non
                 trader=trader.code,
                 reason=reason,
                 voided_at=declaration.updated_at,
-                days_ago=max(0, (now - declaration.updated_at).days),
+                days_ago=elapsed_days(declaration.updated_at, now, repos.session.timezone),
                 charge=charge,
             )
         )

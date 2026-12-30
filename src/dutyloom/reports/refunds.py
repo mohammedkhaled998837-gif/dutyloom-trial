@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.reports.write_offs import reason_of
@@ -273,7 +274,7 @@ def _line_for(repos: Repos, claim: RefundClaim, now: datetime) -> RefundLine:
         declaration=declaration,
         amount=claim.amount,
         state=claim.state.value,
-        age_days=max(0, (now - claim.opened_at).days),
+        age_days=elapsed_days(claim.opened_at, now, repos.session.timezone),
     )
 
 

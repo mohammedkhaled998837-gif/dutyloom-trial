@@ -85,15 +85,15 @@ def build(repos: Repos, *, closing_days: int = CLOSING_DAYS) -> TransitReport:
     """Every open bonded movement, the one closest to breaking first.
 
     Only open movements appear: a closed one has been discharged and an expired one is a debt
-    now, not a journey. The days are counted against the clock's own instant, so a deadline
-    later today still reads as zero days rather than as passed.
+    now, not a journey. Days left count calendar dates in the desk zone. A deadline today
+    reads zero both before and after it passes. The instant decides when it becomes overdue.
     """
     now = repos.session.clock.now()
     lines: list[TransitLine] = []
     for movement in repos.billing.open_transits():
         declaration = repos.declarations.get(movement.declaration_id)
         bond = repos.billing.get_bond(movement.bond_id)
-        days_left = (movement.deadline_at - now).days
+        days_left = movement.days_left(now, repos.session.timezone)
         lines.append(
             TransitLine(
                 transit=movement.id,
@@ -102,10 +102,12 @@ def build(repos: Repos, *, closing_days: int = CLOSING_DAYS) -> TransitReport:
                 destination=movement.destination,
                 deadline_at=movement.deadline_at,
                 days_left=days_left,
-                status=status_of(days_left, closing_days=closing_days),
+                status=OVERDUE
+                if movement.is_overdue(now)
+                else status_of(days_left, closing_days=closing_days),
             )
         )
-    lines.sort(key=lambda line: (line.days_left, line.transit))
+    lines.sort(key=lambda line: (line.deadline_at, line.transit))
     return TransitReport(lines=tuple(lines), as_of=now)
 
 

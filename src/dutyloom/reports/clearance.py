@@ -9,9 +9,10 @@ drifts upward is the first sign a desk has taken on more than it can process.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
+from dutyloom.clock import UTC, day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
@@ -129,9 +130,10 @@ def median_of(values: list[int]) -> int:
     return (ordered[middle - 1] + ordered[middle]) // 2
 
 
-def month_key(instant: datetime) -> str:
-    """The ``YYYY-MM`` a lodgement belongs to, in the clock's own zone."""
-    return f"{instant.year:04d}-{instant.month:02d}"
+def month_key(instant: datetime, tz: tzinfo = UTC) -> str:
+    """The lodgement month on the desk calendar."""
+    day = day_of(instant, tz)
+    return f"{day.year:04d}-{day.month:02d}"
 
 
 def build(
@@ -154,7 +156,7 @@ def build(
     for declaration in declarations:
         if declaration.lodged_at is None or declaration.released_at is None:
             continue
-        days = max(0, (declaration.released_at - declaration.lodged_at).days)
+        days = elapsed_days(declaration.lodged_at, declaration.released_at, repos.session.timezone)
         trader = repos.traders.get(declaration.trader_id)
         lines.append(
             ClearanceLine(
@@ -168,7 +170,7 @@ def build(
         )
     months: dict[str, list[int]] = {}
     for line in lines:
-        months.setdefault(month_key(line.lodged_at), []).append(line.days)
+        months.setdefault(month_key(line.lodged_at, repos.session.timezone), []).append(line.days)
     buckets = tuple(
         MonthBucket(
             month=month,

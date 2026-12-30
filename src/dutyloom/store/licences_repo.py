@@ -11,7 +11,7 @@ from dutyloom.ids import EntityPrefix
 from dutyloom.periods import DatePeriod
 from dutyloom.spec.licences import Licence, LicenceDraft, duplicate_reference
 from dutyloom.store.db import Session
-from dutyloom.store.sql import limit_tail
+from dutyloom.store.sql import like_pattern, limit_tail
 
 _COLUMNS = (
     "id, trader_id, heading_id, authority, reference, valid_from, valid_to, notes, created_at, "
@@ -148,7 +148,7 @@ class LicencesRepo:
         covers, who holds it and whether it is good today. One query over the four things a
         caller might say, so the answer does not depend on which of them they happened to know.
         """
-        needle = f"%{text.strip()}%"
+        needle = like_pattern(text.strip())
         tail, tail_params = limit_tail(limit)
         rows = self.session.query(
             f"""
@@ -163,10 +163,10 @@ class LicencesRepo:
               FROM licences l
               JOIN headings h ON h.id = l.heading_id
               JOIN traders t ON t.id = l.trader_id
-             WHERE l.reference LIKE ?
-                OR l.authority LIKE ?
-                OR h.code LIKE ?
-                OR t.code LIKE ?
+             WHERE l.reference LIKE ? ESCAPE '\\'
+                OR l.authority LIKE ? ESCAPE '\\'
+                OR h.code LIKE ? ESCAPE '\\'
+                OR t.code LIKE ? ESCAPE '\\'
              ORDER BY l.reference ASC
              {tail}
             """,

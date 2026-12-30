@@ -15,10 +15,10 @@ actually looking for.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
-from dutyloom.clock import format_instant, parse_instant
+from dutyloom.clock import UTC, elapsed_days, format_instant, parse_instant
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.spec.common import Row, int_of, optional_text_of, text_of
@@ -88,7 +88,7 @@ class PunctualityReport:
         }
 
 
-def days_to_cover(raised_at: str, covered_at: str | None) -> int | None:
+def days_to_cover(raised_at: str, covered_at: str | None, tz: tzinfo = UTC) -> int | None:
     """Whole days between the charge and the payment that covered it.
 
     ``None`` means the charge is still open. A negative gap - a payment recorded before
@@ -97,11 +97,10 @@ def days_to_cover(raised_at: str, covered_at: str | None) -> int | None:
     """
     if covered_at is None:
         return None
-    gap = parse_instant(covered_at) - parse_instant(raised_at)
-    return max(0, gap.days)
+    return elapsed_days(parse_instant(raised_at), parse_instant(covered_at), tz)
 
 
-def fold(rows: list[Row], trader_codes: dict[str, str]) -> tuple[TraderPunctuality, ...]:
+def fold(rows: list[Row], trader_codes: dict[str, str], tz: tzinfo = UTC) -> tuple[TraderPunctuality, ...]:
     """Fold the settlement rows into one line per trader."""
     raised: dict[str, int] = {}
     settled: dict[str, int] = {}
@@ -111,7 +110,7 @@ def fold(rows: list[Row], trader_codes: dict[str, str]) -> tuple[TraderPunctuali
     for row in rows:
         trader_id = text_of(row, "trader_id")
         raised[trader_id] = raised.get(trader_id, 0) + 1
-        gap = days_to_cover(text_of(row, "raised_at"), optional_text_of(row, "covered_at"))
+        gap = days_to_cover(text_of(row, "raised_at"), optional_text_of(row, "covered_at"), tz)
         if gap is None:
             outstanding = int_of(row, "total_cents") - int_of(row, "allocated_cents")
             open_cents[trader_id] = open_cents.get(trader_id, 0) + max(0, outstanding)
@@ -146,7 +145,7 @@ def build(
         trader_id: repos.traders.get(trader_id).code
         for trader_id in {text_of(row, "trader_id") for row in rows}
     }
-    return PunctualityReport(since=since, until=until, rows=fold(rows, codes))
+    return PunctualityReport(since=since, until=until, rows=fold(rows, codes, repos.session.timezone))
 
 
 __all__ = ["PunctualityReport", "TraderPunctuality", "build", "days_to_cover", "fold"]

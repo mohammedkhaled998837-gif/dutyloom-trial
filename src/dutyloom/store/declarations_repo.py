@@ -17,7 +17,7 @@ from dutyloom.spec.declarations import (
 from dutyloom.spec.enums import DeclarationState
 from dutyloom.store.db import Session
 from dutyloom.store.declaration_lines_repo import DeclarationLinesBook
-from dutyloom.store.sql import limit_tail, require_window
+from dutyloom.store.sql import like_pattern, limit_tail, require_window
 
 _DECLARATION_COLUMNS = (
     "id, number, shipment_id, trader_id, state, currency, fx_rate_micro, freight_cents, "
@@ -174,7 +174,7 @@ class DeclarationsRepo(DeclarationLinesBook):
         journey the goods came on. One query over the four places the text can live, so a
         reference is not missed because it was typed into a line rather than the header.
         """
-        needle = f"%{text.strip()}%"
+        needle = like_pattern(text.strip())
         tail, tail_params = limit_tail(limit)
         rows = self.session.query(
             f"""
@@ -185,21 +185,21 @@ class DeclarationsRepo(DeclarationLinesBook):
                    s.reference      AS shipment,
                    d.notes          AS notes,
                    (SELECT MIN(l.description) FROM declaration_lines l
-                     WHERE l.declaration_id = d.id AND l.description LIKE ?) AS matched_line,
+                     WHERE l.declaration_id = d.id AND l.description LIKE ? ESCAPE '\\') AS matched_line,
                    (SELECT MIN(l.licence_ref) FROM declaration_lines l
-                     WHERE l.declaration_id = d.id AND l.licence_ref LIKE ?) AS matched_licence
+                     WHERE l.declaration_id = d.id AND l.licence_ref LIKE ? ESCAPE '\\') AS matched_licence
               FROM declarations d
               JOIN traders t ON t.id = d.trader_id
               JOIN shipments s ON s.id = d.shipment_id
-             WHERE d.number LIKE ?
-                OR d.notes LIKE ?
-                OR s.reference LIKE ?
-                OR t.code LIKE ?
+             WHERE d.number LIKE ? ESCAPE '\\'
+                OR d.notes LIKE ? ESCAPE '\\'
+                OR s.reference LIKE ? ESCAPE '\\'
+                OR t.code LIKE ? ESCAPE '\\'
                 OR EXISTS (SELECT 1 FROM declaration_lines l
                             WHERE l.declaration_id = d.id
-                              AND (l.description LIKE ?
-                                   OR l.licence_ref LIKE ?
-                                   OR l.certificate_ref LIKE ?))
+                              AND (l.description LIKE ? ESCAPE '\\'
+                                   OR l.licence_ref LIKE ? ESCAPE '\\'
+                                   OR l.certificate_ref LIKE ? ESCAPE '\\'))
              ORDER BY d.created_at DESC, d.number ASC
              {tail}
             """,

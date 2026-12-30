@@ -12,10 +12,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import day_of
+from dutyloom.clock import day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.ledger import balance_for
-from dutyloom.ledger.balances import interest_for
+from dutyloom.ledger.balances import interest_for, outstanding_cents
 from dutyloom.money import Money
 
 BUCKETS: tuple[tuple[str, int, int | None], ...] = (
@@ -42,12 +42,12 @@ class OutstandingRow:
     interest: Money = field(default_factory=Money.zero)
     waived: bool = False
     disputed: bool = False
+    voided: bool = False
 
     @property
     def balance(self) -> Money:
-        return Money(
-            max(0, self.total.cents - self.paid.cents - self.refunded.cents - self.written_off.cents)
-        )
+        settled = self.paid + self.refunded + self.written_off
+        return outstanding_cents(self.total, settled, voided=self.voided)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,16 +167,18 @@ def build(
         balance = balance_for(repos, assessment)
         if balance.outstanding.cents == 0 and not include_abandoned:
             continue
-        if max(0, (now - lodged).days) < max(0, min_days):
+        age_days = elapsed_days(lodged, now, repos.session.timezone)
+        if age_days < max(0, min_days):
             continue
         rows.append(
             OutstandingRow(
                 declaration_number=declaration.number,
                 trader_code=trader.code,
                 lodged_at=lodged,
-                age_days=max(0, (now - lodged).days),
+                age_days=age_days,
                 total=assessment.total,
                 paid=balance.paid,
+                voided=balance.voided,
                 refunded=balance.refunded,
                 written_off=balance.written_off,
                 recovered=Money(repos.write_offs.recovered_for(assessment.id)),

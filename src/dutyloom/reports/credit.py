@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.store.traders_repo import TraderFilter
@@ -100,7 +101,7 @@ def _line(repos: Repos, trader_id: str, now: datetime) -> CreditLine | None:
         if left.cents <= 0:
             continue
         counted += 1
-        age = max(0, (now - payment.received_at).days)
+        age = elapsed_days(payment.received_at, now, repos.session.timezone)
         oldest = max(oldest, age)
     return CreditLine(
         trader=trader.code,

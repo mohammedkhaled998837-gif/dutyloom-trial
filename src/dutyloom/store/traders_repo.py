@@ -159,7 +159,7 @@ class TradersRepo:
         written, with the status and the credit ceiling beside it, so the answer is who they are
         and whether they can declare today.
         """
-        needle = f"%{text.strip()}%"
+        needle = like_pattern(text.strip())
         tail, tail_params = limit_tail(limit)
         rows = self.session.query(
             f"""
@@ -172,11 +172,11 @@ class TradersRepo:
                    t.notes        AS notes,
                    t.credit_limit_cents AS credit_limit_cents
               FROM traders t
-             WHERE t.code LIKE ?
-                OR t.name LIKE ?
-                OR t.tax_id LIKE ?
-                OR t.email LIKE ?
-                OR t.notes LIKE ?
+             WHERE t.code LIKE ? ESCAPE '\\'
+                OR t.name LIKE ? ESCAPE '\\'
+                OR t.tax_id LIKE ? ESCAPE '\\'
+                OR t.email LIKE ? ESCAPE '\\'
+                OR t.notes LIKE ? ESCAPE '\\'
              ORDER BY t.code ASC
              {tail}
             """,

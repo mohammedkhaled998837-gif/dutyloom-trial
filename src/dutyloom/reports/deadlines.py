@@ -99,7 +99,7 @@ def _end_of_day(day: date) -> datetime:
     return datetime.combine(day, time(23, 59, 59), tzinfo=UTC)
 
 
-def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo = UTC) -> DeadlineReport:
+def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo | None = None) -> DeadlineReport:
     """Every dated obligation inside the horizon, soonest first.
 
     Nothing outside the horizon is listed: a report that shows everything is a report nobody
@@ -110,6 +110,8 @@ def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo = UTC) -
     now = repos.session.clock.now()
     # The deadline is a day on the desk's calendar: a facility that runs out at 23:00 in Cairo
     # is not still open because UTC has not reached midnight.
+    if tz is None:
+        tz = repos.session.timezone
     today = day_of(now, tz)
     lines: list[DeadlineLine] = []
 
@@ -169,7 +171,7 @@ def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo = UTC) -
         )
 
     for movement in repos.billing.open_transits():
-        days_left = (movement.deadline_at - now).days
+        days_left = movement.days_left(now, tz)
         if days_left > horizon_days:
             continue
         lines.append(
@@ -179,7 +181,7 @@ def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo = UTC) -
                 subject=movement.destination,
                 due_at=movement.deadline_at,
                 days_left=days_left,
-                status=status_of(days_left, closing_days=horizon_days),
+                status=OVERDUE if movement.is_overdue(now) else DUE_SOON,
             )
         )
 

@@ -85,7 +85,7 @@ class DisputeOutcomesReport:
         }
 
 
-def _days(dispute: Dispute, tz: tzinfo = UTC) -> int:
+def _days(dispute: Dispute, tz: tzinfo) -> int:
     """Whole desk days between opening and settling, never negative.
 
     The rule itself lives in `clock.elapsed_days`, so a dispute and a declaration wait are
@@ -96,7 +96,7 @@ def _days(dispute: Dispute, tz: tzinfo = UTC) -> int:
     return elapsed_days(dispute.opened_at, dispute.resolved_at, tz)
 
 
-def fold(settled: list[tuple[Dispute, Money]]) -> tuple[OutcomeLine, ...]:
+def fold(settled: list[tuple[Dispute, Money]], tz: tzinfo = UTC) -> tuple[OutcomeLine, ...]:
     """Group settled disputes by state and by the words used to close them.
 
     The resolution is free text, so it goes through the write-off fold: case and runs of
@@ -113,7 +113,7 @@ def fold(settled: list[tuple[Dispute, Money]]) -> tuple[OutcomeLine, ...]:
 
     rows: list[OutcomeLine] = []
     for key, items in buckets.items():
-        days = [_days(dispute) for dispute, _ in items]
+        days = [_days(dispute, tz) for dispute, _ in items]
         rows.append(
             OutcomeLine(
                 state=key[0],
@@ -136,7 +136,7 @@ def build(
     """Settled disputes in the window, folded by outcome."""
     settled = repos.disputes.settled(since=since, until=until)
     pairs = [(dispute, repos.assessments.get(dispute.assessment_id).total) for dispute in settled]
-    return DisputeOutcomesReport(since=since, until=until, rows=fold(pairs))
+    return DisputeOutcomesReport(since=since, until=until, rows=fold(pairs, repos.session.timezone))
 
 
 __all__ = ["DisputeOutcomesReport", "OutcomeLine", "build", "fold"]

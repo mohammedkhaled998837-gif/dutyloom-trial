@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from dutyloom.clock import elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.store.declarations_repo import DeclarationFilter
 from dutyloom.store.fx_repo import RATE_SCALE
@@ -101,7 +102,7 @@ def build(repos: Repos, *, stale_days: int = STALE_DAYS) -> FxCoverReport:
             currency=currency,
             rate=f"{rate.rate_micro / RATE_SCALE:.6f}",
             effective_from=rate.effective_from,
-            age_days=max(0, (now - rate.effective_from).days),
+            age_days=elapsed_days(rate.effective_from, now, repos.session.timezone),
             declarations=by_currency.get(currency, 0),
         )
         for currency, rate in in_force.items()
