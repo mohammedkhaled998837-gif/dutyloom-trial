@@ -79,8 +79,10 @@ class TestStatementImport:
             read_statement(path)
         assert caught.value.code is ErrorCode.IMPORT_ROW_INVALID
 
-    def test_a_negative_amount_is_refused(self, tmp_path: Path) -> None:
+    def test_a_return_is_signed_and_zero_is_refused(self, tmp_path: Path) -> None:
         path = _statement(tmp_path, "value_date,amount\n2026-03-02,-10\n")
+        assert read_statement(path)[0].amount.cents == -1000
+        path = _statement(tmp_path, "value_date,amount\n2026-03-02,0\n")
         with pytest.raises(DutyloomError) as caught:
             read_statement(path)
         assert caught.value.code is ErrorCode.IMPORT_ROW_INVALID

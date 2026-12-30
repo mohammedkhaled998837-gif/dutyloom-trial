@@ -45,7 +45,7 @@ class WriteOffService:
         self.repos.session.require_occurred(received_at)
         assessment = self.repos.assessments.get(assessment_id)
         declaration = self.repos.declarations.get(assessment.declaration_id)
-        written = self.repos.write_offs.for_assessment(assessment.id)
+        written = [row for row in self.repos.write_offs.for_assessment(assessment.id) if not row.restored]
         unrecovered = sum(row.unrecovered.cents for row in written)
         if unrecovered <= 0:
             raise DutyloomError(

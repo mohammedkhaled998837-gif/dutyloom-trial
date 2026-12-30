@@ -20,6 +20,7 @@ from dutyloom.clock import UTC, format_instant
 from dutyloom.domain.context import Repos
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
+from dutyloom.reports import trial_balance
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,7 @@ class MonthClose:
     """The four answers, plus the window they were measured over."""
 
     window: MonthWindow
+    book: trial_balance.TrialBalance
     assessed: MoneyLine
     collected: MoneyLine
     reversed: MoneyLine
@@ -113,7 +115,13 @@ class MonthClose:
         payload = self.window.to_dict()
         payload.update(
             {
+                **self.book.figures(),
                 "assessed": self.assessed.to_dict(),
+                "amendments": {
+                    "count": self.book.movement("amendments").count,
+                    "total": self.book.figures()["amendments"],
+                },
+                "voids": {"count": self.book.movement("voids").count, "total": self.book.figures()["voids"]},
                 "collected": self.collected.to_dict(),
                 "reversed": self.reversed.to_dict(),
                 "outstanding": self.outstanding.to_dict(),
@@ -125,45 +133,24 @@ class MonthClose:
         return payload
 
 
-def _line(amounts: list[Money]) -> MoneyLine:
-    total = Money.zero()
-    for amount in amounts:
-        total = total + amount
-    return MoneyLine(count=len(amounts), total=total)
-
-
 def build(repos: Repos, window: MonthWindow, *, trader_id: str | None = None) -> MonthClose:
-    """Close one month for one trader, or for the whole ledger."""
-    assessments = repos.assessments.finalised_in_window(
-        start=window.starts_at, end=window.ends_at, trader_id=trader_id
-    )
-    payments = repos.billing.payments_in_window(
-        start=window.starts_at, end=window.ends_at, trader_id=trader_id
-    )
-    returns = repos.billing.payments_in_window(
-        start=window.starts_at, end=window.ends_at, trader_id=trader_id, reversals=True
-    )
-    collected = [p.amount for p in payments]
-    reversed_amounts = [p.amount for p in returns]
-    balances = repos.assessments.balances_before(window.ends_at, trader_id)
-    outstanding = [amount for amount in balances.values() if amount.cents > 0]
-    refunds = repos.refunds.paid_in_window(start=window.starts_at, end=window.ends_at, trader_id=trader_id)
-    # Imported here, not at the top: the abandonment report reads MonthWindow from
-    # this module, and one of the two has to import the other late.
-    from dutyloom.reports import write_offs  # noqa: PLC0415
+    """Read the same dated movements and position as the trial balance."""
+    book = trial_balance.build(repos, since=window.starts_at, until=window.ends_at, trader_id=trader_id)
 
-    abandoned = write_offs.build(repos, window, trader_id=trader_id)
+    def line(kind: str) -> MoneyLine:
+        row = book.movement(kind)
+        return MoneyLine(row.count, row.total)
+
     return MonthClose(
         window=window,
-        assessed=_line([assessment.total for assessment in assessments]),
-        collected=_line(collected),
-        reversed=_line(reversed_amounts),
-        outstanding=_line(outstanding),
-        refunded=_line([claim.amount for claim in refunds]),
-        # What the month gave up on, and what came back for older debts: a close that
-        # leaves them out reads as a month where nothing was decided and nothing moved.
-        written_off=MoneyLine(count=abandoned.written_count, total=abandoned.written_off),
-        recovered=MoneyLine(count=abandoned.recovered_count, total=abandoned.recovered),
+        book=book,
+        assessed=line("charges"),
+        collected=line("receipts"),
+        reversed=line("reversals"),
+        outstanding=MoneyLine(book.open_count, book.outstanding),
+        refunded=line("refunds"),
+        written_off=line("write_offs"),
+        recovered=line("recoveries"),
     )
 
 

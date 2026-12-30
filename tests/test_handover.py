@@ -560,7 +560,10 @@ def test_prior_close_ignores_later_decisions(desk: Command, monkeypatch: pytest.
     close = desk(f"report month-close {month}")
     assert close["assessed"]["total"] == "$150.00"
     # The December void cannot erase November's 100 + 50 in the revenue register.
-    assert desk("report revenue")["rows"][0]["total"] == "$150.00"
+    assert [(r["month"], r["total"]) for r in desk("report revenue")["rows"]] == [
+        ("2026-12", "-$50.00"),
+        ("2026-11", "$150.00"),
+    ]
     assert close["outstanding"]["total"] == "$110.00"
     assert desk(f"report interest {month}")["accrued"] == "$1.10"
     assert desk("report statement --trader FOX --until 2026-11-30")["closing_balance"] == "$110.00"
@@ -618,9 +621,9 @@ def test_amendment_preserves_old_close(desk: Command, monkeypatch: pytest.Monkey
     # Nov (1000 + 200) x 10% - 115 = 5. Dec (1000 + 10) x 10% - 115 = -14.
     prev = desk("report trial-balance --until 2026-11-30")
     assert prev["closing"] == prev["outstanding"] == "$5.00"
-    # Both months keep the charge in force at their own close.
+    # December charges only the correction, 101 - 120 = -19.
     assert [(row["month"], row["total"]) for row in desk("report revenue")["rows"]] == [
-        ("2026-12", "$101.00"),
+        ("2026-12", "-$19.00"),
         ("2026-11", "$120.00"),
     ]
     assert prev["credit"] == "$0.00"

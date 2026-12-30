@@ -38,17 +38,17 @@ def _value_date(row: CsvRow) -> date:
 def _amount(row: CsvRow) -> Money:
     text = row.require("amount")
     try:
-        amount = Money.parse(text)
+        amount = Money.parse(text, allow_negative=True)
     except DutyloomError as exc:
         raise DutyloomError(
             ErrorCode.IMPORT_ROW_INVALID,
             f"row {row.number}: amount is not a money value",
             details={"row": row.number, "amount": text},
         ) from exc
-    if amount.cents <= 0:
+    if amount.cents == 0:
         raise DutyloomError(
             ErrorCode.IMPORT_ROW_INVALID,
-            f"row {row.number}: statement amounts must be positive",
+            f"row {row.number}: statement amounts must be nonzero",
             details={"row": row.number, "amount": text},
         )
     return amount

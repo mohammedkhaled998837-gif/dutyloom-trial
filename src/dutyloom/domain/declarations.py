@@ -466,6 +466,12 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
             self.repos.assessments.move_allocations(
                 version.id, build.assessment.id, build.assessment.total.cents
             )
+            self.repos.write_offs.fit_to_charge(
+                version.id,
+                build.assessment.id,
+                build.assessment.total.cents - self.repos.assessments.allocated_total(build.assessment.id),
+                build.assessment.created_at,
+            )
         if self.repos.assessments.allocated_total(build.assessment.id) >= build.assessment.total.cents:
             self.repos.declarations.update_state(
                 declaration.id,
@@ -597,6 +603,9 @@ class DeclarationService(DeclarationViews, DeclarationLineEditing):
         for assessment in self.repos.assessments.versions(declaration.id):
             if assessment.state is AssessmentState.FINAL:
                 release_for_assessment(self.repos, assessment.id)
+                self.repos.write_offs.fit_to_charge(
+                    assessment.id, assessment.id, 0, self.repos.session.clock.now()
+                )
                 self.repos.assessments.mark_void(assessment.id)
         return self.repos.declarations.update_state(
             declaration.id,

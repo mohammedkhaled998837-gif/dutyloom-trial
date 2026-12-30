@@ -20,7 +20,7 @@ from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
-from dutyloom.reports import amendments, drawback, duty_by_month, exceptions, inspections, methods, voids
+from dutyloom.reports import drawback, duty_by_month, exceptions, inspections
 from dutyloom.reports.month_close import MonthWindow
 
 
@@ -29,6 +29,7 @@ class DigestReport:
     """The month's headline figures, each borrowed from the report that owns it."""
 
     window: MonthWindow
+    figures: dict[str, str]
     charged: Money
     collected: Money
     outstanding: Money
@@ -52,6 +53,7 @@ class DigestReport:
         payload = self.window.to_dict()
         payload.update(
             {
+                **self.figures,
                 "charged": self.charged.format(symbol="$"),
                 "collected": self.collected.format(symbol="$"),
                 "outstanding": self.outstanding.format(symbol="$"),
@@ -72,10 +74,8 @@ class DigestReport:
 def build(repos: Repos, window: MonthWindow) -> DigestReport:
     """Dated movements and positions through this month. The live task queue has no history."""
     month = duty_by_month.build(repos, window, months=1).months[-1]
-    taken = methods.build(repos, window)
     start, end = window.starts_at, window.ends_at
-    cancelled = voids.build(repos, since=start, until=end)
-    amended = amendments.build(repos, biggest=None, since=start, until=end)
+    book = month.book
     now = repos.session.clock.now()
     live = start <= now < end
     at = min(now, end - timedelta(microseconds=1))
@@ -101,13 +101,14 @@ def build(repos: Repos, window: MonthWindow) -> DigestReport:
     )
     return DigestReport(
         window=window,
+        figures=book.figures(),
         charged=month.assessed,
-        collected=taken.received,
+        collected=month.collected,
         outstanding=month.outstanding,
-        voids=cancelled.count,
-        void_charge=cancelled.charge,
-        amendments=amended.amended,
-        amendments_delta=amended.net_delta,
+        voids=book.movement("voids").count,
+        void_charge=book.movement("voids").total,
+        amendments=book.movement("amendments").count,
+        amendments_delta=book.movement("amendments").total,
         holds=len(held),
         holds_outstanding=stuck,
         exceptions=len(exceptions.build(repos).items) if live else None,

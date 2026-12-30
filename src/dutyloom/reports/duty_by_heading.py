@@ -1,8 +1,7 @@
 """Duty and value grouped by tariff heading.
 
-Only current assessments count: a superseded version is history, and adding it to
-the totals would double-charge every amended declaration. This is the report a
-broker sends to a client who asks where the duty went.
+For a period, take each change at its own heading and on its own date.
+An all-time snapshot needs only the charge that stood at its close.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from typing import Any
 
 from dutyloom.clock import format_instant
 from dutyloom.domain.context import Repos
+from dutyloom.domain.trader_statement import charge_changes
 from dutyloom.money import Money
 
 
@@ -67,6 +67,9 @@ class DutyByHeadingReport:
 def build(
     repos: Repos, *, since: datetime | None = None, until: datetime | None = None, limit: int | None = None
 ) -> DutyByHeadingReport:
+    if since is not None:
+        rows = _changes(repos, since, until or repos.session.tomorrow())
+        return DutyByHeadingReport(since, until, tuple(rows[:limit] if limit is None or limit >= 0 else rows))
     totals = tuple(
         HeadingTotal(
             heading_code=row.heading_code,
@@ -80,3 +83,40 @@ def build(
         for row in repos.assessments.heading_totals(since=since, until=until, limit=limit)
     )
     return DutyByHeadingReport(since=since, until=until, rows=totals)
+
+
+def _changes(repos: Repos, since: datetime, until: datetime) -> list[HeadingTotal]:
+    """Count first lodgements. Money follows both sides of every change of heading."""
+    declarations: dict[str, set[str]] = {}
+    lines: dict[str, int] = {}
+    amounts: dict[str, list[int]] = {}
+    for trader in repos.traders.every():
+        for at, kind, _, old, new in charge_changes(repos, trader.id, until):
+            if at < since:
+                continue
+            for version, sign in ((old, -1), (new, 1)):
+                if version is None:
+                    continue
+                for line in repos.assessments.lines(version.id):
+                    code = line.heading_code
+                    if kind == "charge":
+                        declarations.setdefault(code, set()).add(version.declaration_id)
+                        lines[code] = lines.get(code, 0) + 1
+                    totals = amounts.setdefault(code, [0, 0, 0])
+                    for i, value in enumerate((line.customs_value, line.duty, line.tax)):
+                        totals[i] += sign * value.cents
+    rows = []
+    for code, (value, duty, tax) in amounts.items():
+        heading = repos.tariff.find_by_code(code)
+        rows.append(
+            HeadingTotal(
+                code,
+                heading.description if heading else "",
+                len(declarations.get(code, set())),
+                lines.get(code, 0),
+                Money(value),
+                Money(duty),
+                Money(tax),
+            )
+        )
+    return sorted(rows, key=lambda row: (-row.duty.cents, row.heading_code))

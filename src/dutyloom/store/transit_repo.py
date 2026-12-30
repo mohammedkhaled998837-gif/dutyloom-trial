@@ -71,30 +71,33 @@ class TransitBook:
         """Movements this declaration still has open."""
         rows = self.session.query(
             f"SELECT {_TRANSIT_COLUMNS} FROM transit_movements "
-            "WHERE declaration_id = ? AND state = ? ORDER BY deadline_at",
-            (declaration_id, TransitState.OPEN.value),
+            "WHERE declaration_id = ? AND closed_at IS NULL ORDER BY deadline_at",
+            (declaration_id,),
         )
         return [TransitMovement.from_row(row) for row in rows]
 
     def open_transits(self) -> list[TransitMovement]:
         rows = self.session.query(
-            f"SELECT {_TRANSIT_COLUMNS} FROM transit_movements WHERE state = ? ORDER BY deadline_at",
-            (TransitState.OPEN.value,),
+            f"SELECT {_TRANSIT_COLUMNS} FROM transit_movements WHERE closed_at IS NULL ORDER BY deadline_at",
         )
         return [TransitMovement.from_row(row) for row in rows]
 
     def open_transits_for_bond(self, bond_id: str) -> list[TransitMovement]:
         """Bonded movements still open under one facility, earliest deadline first."""
         rows = self.session.query(
-            f"SELECT {_TRANSIT_COLUMNS} FROM transit_movements WHERE state = ? AND bond_id = ? "
+            f"SELECT {_TRANSIT_COLUMNS} FROM transit_movements WHERE closed_at IS NULL AND bond_id = ? "
             "ORDER BY deadline_at",
-            (TransitState.OPEN.value, bond_id),
+            (bond_id,),
         )
         return [TransitMovement.from_row(row) for row in rows]
 
     def set_transit_deadline(self, transit_id: str, deadline_at: datetime, *, reason: str) -> TransitMovement:
         """Move a movement's deadline, recording what it was."""
         current = self.get_transit(transit_id)
+        if current.is_overdue(self.session.clock.now()):
+            raise DutyloomError(
+                ErrorCode.CONFLICT, "deadline passed, record the arrival with bond transit-close --arrived-at"
+            )
         self.session.execute(
             "UPDATE transit_movements SET deadline_at = ?, updated_at = ? WHERE id = ?",
             (format_instant(deadline_at), format_instant(self.session.clock.now()), transit_id),
@@ -111,14 +114,10 @@ class TransitBook:
         )
         return self.get_transit(transit_id)
 
-    def close_transit(self, transit_id: str, closed_at: datetime) -> TransitMovement:
-        """Close a movement that is still open, and only that.
-
-        A movement that has lapsed is not closed by hand: the lapse is the fact the authority
-        cares about, and turning an expired movement into a closed one erases it from the overdue
-        list that exists to chase it. Closing one that is already closed is refused too, so a
-        second attempt reads as the mistake it is instead of as success.
-        """
+    def close_transit(
+        self, transit_id: str, closed_at: datetime, *, explicit: bool = False
+    ) -> TransitMovement:
+        """Keep both instants so a confirmed arrival cannot erase lateness."""
         current = self.get_transit(transit_id)
         self.session.require_occurred(closed_at)
         if current.state is TransitState.CLOSED:
@@ -127,10 +126,12 @@ class TransitBook:
                 "this movement is already closed",
                 details={"transit": current.id},
             )
-        if current.state is TransitState.EXPIRED or current.is_overdue(closed_at):
+        if closed_at < current.created_at:
+            raise DutyloomError(ErrorCode.INVALID_DATE, "arrival predates the movement")
+        if current.is_overdue(self.session.clock.now()) and not explicit:
             raise DutyloomError(
                 ErrorCode.CONFLICT,
-                "this movement lapsed before it was closed; the lapse is the record",
+                "movement overdue, record the actual arrival with bond transit-close --arrived-at",
                 details={"transit": current.id, "deadline": format_instant(current.deadline_at)},
             )
         self.session.execute(
@@ -146,7 +147,13 @@ class TransitBook:
             "transit_movement",
             transit_id,
             "transition",
-            {"from": current.state.value, "to": "closed"},
+            {
+                "from": current.state.value,
+                "to": "closed",
+                "arrived_at": format_instant(closed_at),
+                "deadline": format_instant(current.deadline_at),
+                "late": closed_at > current.deadline_at,
+            },
         )
         return self.get_transit(transit_id)
 

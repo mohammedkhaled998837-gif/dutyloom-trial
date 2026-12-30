@@ -15,13 +15,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.domain.trader_statement import account_entries
 from dutyloom.money import Money
-from dutyloom.reports.month_close import MonthWindow
 from dutyloom.store.traders_repo import TraderFilter
+
+if TYPE_CHECKING:
+    from dutyloom.reports.month_close import MonthWindow
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,33 @@ class TrialBalance:
     outstanding: Money
     credit: Money
     written_off: Money
+    opening: Money
+    open_count: int
+
+    def movement(self, kind: str) -> Movement:
+        return next((row for row in self.movements if row.kind == kind), Movement(kind, 0, Money.zero()))
+
+    def figures(self) -> dict[str, str]:
+        return {
+            "opening": self.opening.format(symbol="$"),
+            "closing": self.closing.format(symbol="$"),
+            **{
+                name: self.movement(name).total.format(symbol="$")
+                for name in (
+                    "charges",
+                    "amendments",
+                    "voids",
+                    "receipts",
+                    "reversals",
+                    "write_offs",
+                    "restores",
+                    "recoveries",
+                    "refunds",
+                    "credit_refunds",
+                    "drawbacks",
+                )
+            },
+        }
 
     @property
     def closing(self) -> Money:
@@ -59,13 +88,13 @@ class TrialBalance:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **self.figures(),
             "since": self.since.isoformat() if self.since else None,
             "until": self.until.isoformat() if self.until else None,
             "movements": [movement.to_dict() for movement in self.movements],
             "outstanding": self.outstanding.format(symbol="$"),
             "credit": self.credit.format(symbol="$"),
             "written_off": self.written_off.format(symbol="$"),
-            "closing": self.closing.format(symbol="$"),
         }
 
 
@@ -76,22 +105,32 @@ def _movement(kind: str, amounts: list[Money]) -> Movement:
     return Movement(kind=kind, count=len(amounts), total=total)
 
 
-def build(repos: Repos, *, since: datetime | None = None, until: datetime | None = None) -> TrialBalance:
+def build(
+    repos: Repos,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    trader_id: str | None = None,
+) -> TrialBalance:
     """The same dated entries as the statements, with a position as of the cutoff."""
     stop = until or datetime.max.replace(tzinfo=timezone.utc)
-    balances = repos.assessments.balances_before(stop)
+    balances = repos.assessments.balances_before(stop, trader_id)
     outstanding = Money(sum(due.cents for due in balances.values()))
     movements: dict[str, list[Money]] = {
         kind: [] for kind in ("charge", "receipt", "reversal", "refund", "write_off", "credit_refund")
     }
     abandoned = 0
     credit = Money.zero()
-    for trader in repos.traders.all(TraderFilter(limit=None)):
+    opening = Money.zero()
+    traders = [repos.traders.get(trader_id)] if trader_id else repos.traders.all(TraderFilter(limit=None))
+    for trader in traders:
         credit += repos.billing.credit_balance(trader.id, until=until)
         for at, kind, _, amount in account_entries(repos, trader.id, until=stop):
             if kind in ("write_off", "restore", "recovery"):
                 abandoned -= amount.cents
-            if since is None or at >= since:
+            if since is not None and at < since:
+                opening += amount
+            else:
                 movements.setdefault(kind, []).append(amount if kind == "amendment" else abs(amount))
 
     return TrialBalance(
@@ -104,6 +143,8 @@ def build(repos: Repos, *, since: datetime | None = None, until: datetime | None
         outstanding=outstanding,
         credit=credit,
         written_off=Money(abandoned),
+        opening=opening,
+        open_count=sum(m.cents > 0 for m in balances.values()),
     )
 
 

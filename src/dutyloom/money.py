@@ -96,6 +96,10 @@ class Money:
     def to_decimal(self) -> Decimal:
         return Decimal(self.cents) / 100
 
+    def invoice(self, currency: str) -> str:
+        """Keep unconverted amounts in their quoted currency."""
+        return self.format(symbol="$" if currency == "USD" else f"{currency} ")
+
     def format(self, *, symbol: str = "", with_sign: bool = False) -> str:
         """Render as ``1,234.50`` (or ``$1,234.50``) with a sign when asked."""
         if self.cents < 0:

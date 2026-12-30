@@ -76,6 +76,16 @@ def emit(
     rows: list[Mapping[str, Any]] = (
         [row for row in raw_rows if isinstance(row, Mapping)] if isinstance(raw_rows, list) else []
     )
+    # A reconciliation needs a full column of figures for each month or trader.
+    figures = {"opening", "closing", "charges"}
+    if not rows and figures <= payload.keys():
+        rows = [{k: v for k, v in payload.items() if not isinstance(v, list)}]
+    if fmt in ("table", "kv") and rows and figures <= rows[0].keys():
+        for row in rows:
+            write_key_value({}, [row], title=title, stream=stream)
+        if len(rows) > 1 or "opening" not in payload:
+            _print_summary(payload, stream)
+        return
     if fmt == "kv":
         write_key_value(payload, rows, title=title, stream=stream)
         return

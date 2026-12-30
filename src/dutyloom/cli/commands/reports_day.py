@@ -26,7 +26,7 @@ def register_report_day(group: click.Group) -> None:
     @click.option("--by-trader", is_flag=True, help="Fold the day per trader instead of per figure.")
     @click.pass_context
     def report_day(ctx: click.Context, day_text: str | None, trader_code: str | None, by_trader: bool) -> int:
-        """What the desk lodged, collected and abandoned on one working day."""
+        """First charges, signed amendments, voids and cash on one working day."""
         app = app_of(ctx)
         with app.read() as repos:
             window = (
@@ -50,7 +50,7 @@ def register_report_day(group: click.Group) -> None:
     @click.option("--by-trader", is_flag=True, help="Fold the run per trader instead of per day.")
     @click.pass_context
     def report_week(ctx: click.Context, days: int, ending_text: str | None, by_trader: bool) -> int:
-        """A run of days, each counted on its own, with the run's total."""
+        """Daily charges, amendments and voids, with opening and closing for the run."""
         app = app_of(ctx)
         with app.read() as repos:
             window = (

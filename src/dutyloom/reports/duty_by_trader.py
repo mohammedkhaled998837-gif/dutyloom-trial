@@ -17,6 +17,8 @@ from typing import Any
 from dutyloom.clock import format_instant
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
+from dutyloom.reports import trial_balance
+from dutyloom.store.traders_repo import TraderFilter
 
 BASIS_POINTS = 10_000
 
@@ -31,6 +33,7 @@ class TraderDuty:
     assessed: Money
     collected: Money
     outstanding: Money
+    book: trial_balance.TrialBalance | None = None
 
     @property
     def collected_share_bp(self) -> int:
@@ -46,6 +49,7 @@ class TraderDuty:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **(self.book.figures() if self.book else {}),
             "trader": self.trader,
             "name": self.name,
             "declarations": self.declarations,
@@ -105,36 +109,22 @@ def build(
     now = repos.session.clock.now()
     start = since or datetime(1970, 1, 1, tzinfo=now.tzinfo)
     end = until or repos.session.tomorrow()
-    assessments = repos.assessments.finalised_in_window(start=start, end=end, limit=None)
-    payments = repos.billing.payments_in_window(start=start, end=end, limit=None)
-
-    charged: dict[str, list[int]] = {}
-    outstanding: dict[str, int] = {}
-    counts: dict[str, int] = {}
-    balances = repos.assessments.balances_before(end)
-    for assessment in assessments:
-        declaration = repos.declarations.get(assessment.declaration_id)
-        trader_id = declaration.trader_id
-        charged.setdefault(trader_id, []).append(assessment.total.cents)
-        counts[trader_id] = counts.get(trader_id, 0) + 1
-        due = balances.get(assessment.id, Money.zero())
-        outstanding[trader_id] = outstanding.get(trader_id, 0) + due.cents
-
-    collected: dict[str, int] = {}
-    for payment in payments:
-        collected[payment.trader_id] = collected.get(payment.trader_id, 0) + payment.amount.cents
-
-    rows = [
-        TraderDuty(
-            trader=repos.traders.get(trader_id).code,
-            name=repos.traders.get(trader_id).name,
-            declarations=counts[trader_id],
-            assessed=Money(sum(cents)),
-            collected=Money(collected.get(trader_id, 0)),
-            outstanding=Money(outstanding.get(trader_id, 0)),
+    rows = []
+    for trader in repos.traders.all(TraderFilter(limit=None)):
+        book = trial_balance.build(repos, since=start, until=end, trader_id=trader.id)
+        if not any(book.movement(key).count for key in ("charges", "amendments", "voids")):
+            continue
+        rows.append(
+            TraderDuty(
+                trader=trader.code,
+                name=trader.name,
+                declarations=book.movement("charges").count,
+                assessed=book.movement("charges").total,
+                collected=book.movement("receipts").total,
+                outstanding=book.outstanding,
+                book=book,
+            )
         )
-        for trader_id, cents in charged.items()
-    ]
     rows.sort(key=lambda row: (-row.outstanding.cents, -row.assessed.cents, row.trader))
     return DutyByTraderReport(since=since, until=until, rows=tuple(rows[:limit]))
 

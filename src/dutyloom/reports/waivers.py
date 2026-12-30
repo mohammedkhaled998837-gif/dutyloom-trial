@@ -267,8 +267,7 @@ def build(repos: Repos, *, trader_id: str | None = None) -> WaiverReport:
         declaration = repos.declarations.get(waiver.declaration_id)
         if trader_id is not None and declaration.trader_id != trader_id:
             continue
-        assessment = repos.assessments.get(waiver.assessment_id)
-        due_on = day_of(declaration.lodged_at or declaration.created_at, repos.session.timezone)
+        assessment = repos.assessments.latest_unchanged(waiver.assessment_id)
         lines.append(
             WaiverLine(
                 declaration=declaration.number,
@@ -278,7 +277,7 @@ def build(repos: Repos, *, trader_id: str | None = None) -> WaiverReport:
                 waived_at=waiver.waived_at,
                 expires_on=waiver.expires_on,
                 state=state_of(waiver, today),
-                held_back=interest_for(repos, assessment, due_on=due_on, as_of=today, respect_waiver=False),
+                held_back=interest_for(repos, assessment, as_of=today, respect_waiver=False),
             )
         )
     lines.sort(key=lambda line: (line.waived_at, line.declaration), reverse=True)

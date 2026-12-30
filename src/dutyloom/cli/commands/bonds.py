@@ -83,6 +83,7 @@ def bond_list(ctx: click.Context, trader_code: str | None, limit: int) -> int:
         rows = [
             {
                 **bond.to_dict(),
+                "state": "expired" if bond.expired_at(now) else bond.state.value,
                 "available": bond.available().format(symbol="$"),
                 "days_left": (day_of(bond.valid_until, tz) - today).days,
                 "usable": bond.is_usable_at(now),
@@ -106,6 +107,7 @@ def bond_show(ctx: click.Context, reference: str) -> int:
         movements = repos.billing.open_transits_for_bond(bond.id)
         detail = {
             **bond.to_dict(),
+            "state": "expired" if bond.expired_at(now) else bond.state.value,
             "trader": repos.traders.get(bond.trader_id).code,
             "available": bond.available().format(symbol="$"),
             "days_left": (day_of(bond.valid_until, tz) - today).days,

@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from dutyloom.domain.context import Repos
-from dutyloom.domain.duty import DutyOutcome, PreferenceDecision, QuotaDecision, compute
-from dutyloom.domain.validation import require_code
+from dutyloom.domain.duty import DutyOutcome, PreferenceDecision, QuotaDecision, can_reduce, compute
+from dutyloom.domain.validation import require_code, require_country
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.io.csv_io import read_rows
 from dutyloom.money import Money, require_not_negative
@@ -122,9 +122,13 @@ class QuoteService:
         today = self.repos.today()
         note: str | None = None
         preference: PreferenceDecision | None = None
+        origin = (
+            require_country(origin_country or "", field="origin country")
+            if origin_country is not None or program_code
+            else ""
+        )
         if program_code:
             program = self.repos.programs.require_by_code(require_code(program_code, field="program code"))
-            origin = require_code(origin_country or "", field="origin country")
             problem = self._problem(origin, certificate_ref, heading, program)
             if problem is not None:
                 note = problem
@@ -194,6 +198,6 @@ class QuoteService:
             return f"origin {origin} is outside {program.code}"
         if program.requires_certificate and not (certificate_ref or "").strip():
             return f"program {program.code} needs a certificate reference"
-        if program.reduced_rate.basis_points >= heading.ad_valorem_rate.basis_points:
+        if not can_reduce(heading, program.reduced_rate):
             return f"program {program.code} does not reduce the rate for this heading"
         return None

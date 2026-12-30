@@ -90,7 +90,7 @@ class TestThePlans:
             "--dry-run",
         )
         assert planned.code == 0
-        assert _lines(cli, number)[0]["unit_price"] == "$100.00"
+        assert _lines(cli, number)[0]["unit_price"] == "EUR 100.00"
 
     def test_a_planned_split_leaves_one_line(self, cli: Callable[..., CliResult], make: Factories) -> None:
         number, line_id = _one_line(cli, make, quantity="10")

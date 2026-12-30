@@ -55,9 +55,9 @@ class CashReport:
         )
 
     @property
-    def balanced(self) -> bool:
-        """True when nothing was returned or given back this month."""
-        return self.returned.count == 0 and self.refunded.count == 0 and self.credit_refunded.count == 0
+    def has_returns(self) -> bool:
+        """True when money was returned or given back this month."""
+        return bool(self.returned.count or self.refunded.count or self.credit_refunded.count)
 
     def to_dict(self) -> dict[str, Any]:
         payload = self.window.to_dict()
@@ -69,7 +69,7 @@ class CashReport:
                 "credit_refunded": self.credit_refunded.to_dict(),
                 "outstanding": self.outstanding.to_dict(),
                 "net": self.net.format(symbol="$"),
-                "balanced": self.balanced,
+                "has_returns": self.has_returns,
             }
         )
         return payload

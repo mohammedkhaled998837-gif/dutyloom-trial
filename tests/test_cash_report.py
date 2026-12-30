@@ -54,7 +54,7 @@ class TestCashReport:
         report = cash.build(repos, self._window(repos))
         assert report.received.count == 0
         assert report.net.cents == 0
-        assert report.balanced
+        assert not report.has_returns
 
     def test_a_payment_is_money_in(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos
@@ -81,7 +81,7 @@ class TestCashReport:
         assert report.received.total.cents == 25000
         assert report.returned.count == 1
         assert report.net.cents == 0
-        assert not report.balanced
+        assert report.has_returns
 
     def test_a_refund_is_its_own_line(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos

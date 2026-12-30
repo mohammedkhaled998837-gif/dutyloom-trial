@@ -122,7 +122,7 @@ def payment_show(ctx: click.Context, payment_id: str) -> int:
 )
 @click.pass_context
 def payment_reconcile(ctx: click.Context, trader_code: str, statement_path: str, tolerance_days: int) -> int:
-    """Match a bank statement against the payments recorded for one trader."""
+    """Pair positive receipts and negative returns on their own dates for one trader."""
     app = app_of(ctx)
     lines = read_statement(Path(statement_path))
     with app.read() as repos:

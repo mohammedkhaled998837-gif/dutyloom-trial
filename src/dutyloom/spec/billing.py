@@ -130,7 +130,7 @@ class Bond:
         return Money(self.limit.cents - self.used.cents)
 
     def is_usable_at(self, instant: datetime) -> bool:
-        return self.state is BondState.ACTIVE and instant <= self.valid_until
+        return self.state is BondState.ACTIVE and not self.expired_at(instant)
 
     def expired_at(self, instant: datetime) -> bool:
         """True once the facility has run out, whether it was closed out or timed out.
@@ -140,7 +140,7 @@ class Bond:
         """
         if self.state is BondState.EXPIRED:
             return True
-        return self.state is BondState.ACTIVE and instant > self.valid_until
+        return self.state is not BondState.CLOSED and instant > self.valid_until
 
     def expired_on(self, day: date, tz: tzinfo = UTC) -> bool:
         """The same question asked about a day, in the desk's day.
@@ -206,7 +206,7 @@ class TransitMovement:
         return (day_of(self.deadline_at, tz) - day_of(now, tz)).days
 
     def is_overdue(self, instant: datetime) -> bool:
-        return self.state is TransitState.OPEN and instant > self.deadline_at
+        return self.closed_at is None and (self.state is TransitState.EXPIRED or instant > self.deadline_at)
 
     @classmethod
     def from_row(cls, row: Row) -> TransitMovement:
@@ -231,4 +231,5 @@ class TransitMovement:
             "deadline_at": self.deadline_at.isoformat(),
             "state": self.state.value,
             "closed_at": self.closed_at.isoformat() if self.closed_at else None,
+            "late": self.closed_at is not None and self.closed_at > self.deadline_at,
         }

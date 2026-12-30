@@ -72,15 +72,14 @@ class DisputeReport:
         }
 
 
-def _frozen_interest(repos: Repos, assessment: Any, declaration: Any, now: datetime) -> Money:
+def _frozen_interest(repos: Repos, assessment: Any, now: datetime) -> Money:
     """What the wait would have cost if the argument were not open.
 
     The dispute itself answers zero everywhere else, so the only place this figure can be
     seen is here - and it is the number that says whether an argument has been worth having.
     """
     tz = repos.session.timezone
-    due_on = day_of(declaration.lodged_at or declaration.created_at, tz)
-    return interest_for(repos, assessment, due_on=due_on, as_of=day_of(now, tz), respect_waiver=False)
+    return interest_for(repos, assessment, as_of=day_of(now, tz), respect_waiver=False)
 
 
 def build(repos: Repos) -> DisputeReport:
@@ -88,7 +87,7 @@ def build(repos: Repos) -> DisputeReport:
     now = repos.session.clock.now()
     lines: list[DisputeLine] = []
     for dispute in repos.disputes.all_open():
-        assessment = repos.assessments.get(dispute.assessment_id)
+        assessment = repos.assessments.latest_unchanged(dispute.assessment_id)
         declaration = repos.declarations.get(assessment.declaration_id)
         trader = repos.traders.get(dispute.trader_id)
         lines.append(
@@ -99,7 +98,7 @@ def build(repos: Repos) -> DisputeReport:
                 reason=dispute.reason,
                 age_days=elapsed_days(dispute.opened_at, now, repos.session.timezone),
                 opened_by=dispute.opened_by,
-                frozen_interest=_frozen_interest(repos, assessment, declaration, now),
+                frozen_interest=_frozen_interest(repos, assessment, now),
             )
         )
     lines.sort(key=lambda line: line.age_days, reverse=True)

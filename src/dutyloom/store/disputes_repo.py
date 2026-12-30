@@ -9,6 +9,7 @@ from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ids import EntityPrefix
 from dutyloom.spec.disputes import Dispute, DisputeNote
 from dutyloom.spec.enums import DisputeState
+from dutyloom.store.assessment_totals import SAME_PRINCIPAL
 from dutyloom.store.db import Session
 
 _COLUMNS = "id, assessment_id, trader_id, reason, state, opened_at, opened_by, resolved_at, resolution"
@@ -57,7 +58,7 @@ class DisputesRepo:
 
     def open_for(self, assessment_id: str) -> Dispute | None:
         row = self.session.query_one(
-            f"SELECT {_COLUMNS} FROM disputes WHERE assessment_id = ? AND state = ?",
+            f"SELECT {_COLUMNS} FROM disputes WHERE assessment_id IN ({SAME_PRINCIPAL}) AND state = ?",
             (assessment_id, DisputeState.OPEN.value),
         )
         return None if row is None else Dispute.from_row(row)

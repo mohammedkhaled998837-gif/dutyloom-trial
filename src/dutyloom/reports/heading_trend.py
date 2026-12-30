@@ -19,6 +19,7 @@ from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
+from dutyloom.reports import duty_by_heading
 from dutyloom.reports.month_close import MonthWindow
 
 DEFAULT_MONTHS = 12
@@ -42,7 +43,7 @@ class HeadingMonth:
         This is the number that shows a rate change rather than a volume change: a month with
         twice the value and the same rate is twice the duty, and the rate says which happened.
         """
-        if self.customs_value.cents <= 0:
+        if self.customs_value.cents == 0:
             return 0
         return self.duty.cents * 10_000 // self.customs_value.cents
 
@@ -118,7 +119,7 @@ def build(
     rows: list[HeadingMonth] = []
     for back in range(max(0, months) - 1, -1, -1):
         target = shift(window, back)
-        totals = repos.assessments.heading_totals(since=target.starts_at, until=target.ends_at, limit=None)
+        totals = duty_by_heading.build(repos, since=target.starts_at, until=target.ends_at, limit=None).rows
         match = next((row for row in totals if row.heading_code == heading.code), None)
         rows.append(
             HeadingMonth(

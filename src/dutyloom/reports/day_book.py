@@ -4,9 +4,8 @@ The month close answers what the books say at a month end. This answers the smal
 question an operator asks at six: what did we lodge, what did we collect, what came back, what was
 abandoned - today, on the desk's own calendar - and what is still owed now that the day is over.
 
-Every figure is read through the same rules the standing reports use: the charge comes from the
-assessment, the collection from the payments actually received, and the closing position from
-`balance_for`, so a day book that disagrees with the ageing report is a bug in one of them.
+First lodgements, signed corrections and voids use the same events as the month close.
+Outstanding follows the day's new charges. Closing is the position of the whole account.
 """
 
 from __future__ import annotations
@@ -15,9 +14,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from dutyloom.domain.context import Repos
+from dutyloom.domain.trader_statement import charge_changes
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
 from dutyloom.periods import DayWindow
+from dutyloom.reports import trial_balance
 
 
 @dataclass(frozen=True)
@@ -70,60 +71,77 @@ class HeadingDay:
 
 
 @dataclass(frozen=True)
-class DayBook:
-    """One day, counted, with the position it left behind."""
+class DayFigures:
+    """The same accounting period for the desk or a single trader."""
 
-    window: DayWindow
-    lodged: DayCount
-    assessed: DayCount
-    collected: DayCount
-    refunded: DayCount
-    written_off: DayCount
+    book: trial_balance.TrialBalance
     outstanding: DayCount
-    traders: tuple[str, ...] = field(default_factory=tuple)
-    quota: tuple[QuotaDay, ...] = field(default_factory=tuple)
-    headings: tuple[HeadingDay, ...] = field(default_factory=tuple)
 
-    def to_dict(self) -> dict[str, Any]:
-        payload = self.window.to_dict()
-        payload.update(
-            {
-                "lodged": self.lodged.to_dict(),
-                "assessed": self.assessed.to_dict(),
-                "collected": self.collected.to_dict(),
-                "refunded": self.refunded.to_dict(),
-                "written_off": self.written_off.to_dict(),
-                "outstanding": self.outstanding.to_dict(),
-                "traders": list(self.traders),
-                "quota": [row.to_dict() for row in self.quota],
-                "headings": [row.to_dict() for row in self.headings],
-            }
-        )
-        return payload
+    def line(self, kind: str) -> DayCount:
+        movement = self.book.movement(kind)
+        return DayCount(movement.count, movement.total)
 
+    @property
+    def lodged(self) -> DayCount:
+        return DayCount(self.assessed.count, Money.zero())
 
-@dataclass(frozen=True)
-class TraderDay:
-    """One trader's share of the day: the same six figures, for one account."""
+    @property
+    def assessed(self) -> DayCount:
+        return self.line("charges")
 
-    trader: str
-    lodged: DayCount
-    assessed: DayCount
-    collected: DayCount
-    refunded: DayCount
-    written_off: DayCount
-    outstanding: DayCount
+    @property
+    def collected(self) -> DayCount:
+        return self.line("receipts")
+
+    @property
+    def refunded(self) -> DayCount:
+        return self.line("refunds")
+
+    @property
+    def written_off(self) -> DayCount:
+        return self.line("write_offs")
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "trader": self.trader,
+            **self.book.figures(),
             "lodged": self.lodged.to_dict(),
             "assessed": self.assessed.to_dict(),
+            "amendments": self.line("amendments").to_dict(),
+            "voids": self.line("voids").to_dict(),
             "collected": self.collected.to_dict(),
             "refunded": self.refunded.to_dict(),
             "written_off": self.written_off.to_dict(),
             "outstanding": self.outstanding.to_dict(),
         }
+
+
+@dataclass(frozen=True)
+class DayBook(DayFigures):
+    """One day, counted, with the position it left behind."""
+
+    window: DayWindow
+    traders: tuple[str, ...] = field(default_factory=tuple)
+    quota: tuple[QuotaDay, ...] = field(default_factory=tuple)
+    headings: tuple[HeadingDay, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **self.window.to_dict(),
+            **super().to_dict(),
+            "traders": list(self.traders),
+            "quota": [row.to_dict() for row in self.quota],
+            "headings": [row.to_dict() for row in self.headings],
+        }
+
+
+@dataclass(frozen=True)
+class TraderDay(DayFigures):
+    """One trader's share of the day."""
+
+    trader: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"trader": self.trader, **super().to_dict()}
 
 
 @dataclass(frozen=True)
@@ -153,30 +171,13 @@ class DayRange:
     days: int
     rows: tuple[DayBook, ...]
 
+    book: trial_balance.TrialBalance
+
     def total(self) -> DayBook:
-        """The run added up, so a week can be read as one line as well as seven."""
+        """Sum daily cohorts, but take opening and closing only once for the run."""
         return DayBook(
             window=self.window,
-            lodged=DayCount(
-                count=sum(day.lodged.count for day in self.rows),
-                total=Money.zero(),
-            ),
-            assessed=DayCount(
-                count=sum(day.assessed.count for day in self.rows),
-                total=_sum([day.assessed.total for day in self.rows]),
-            ),
-            collected=DayCount(
-                count=sum(day.collected.count for day in self.rows),
-                total=_sum([day.collected.total for day in self.rows]),
-            ),
-            refunded=DayCount(
-                count=sum(day.refunded.count for day in self.rows),
-                total=_sum([day.refunded.total for day in self.rows]),
-            ),
-            written_off=DayCount(
-                count=sum(day.written_off.count for day in self.rows),
-                total=_sum([day.written_off.total for day in self.rows]),
-            ),
+            book=self.book,
             outstanding=DayCount(
                 count=sum(day.outstanding.count for day in self.rows),
                 total=_sum([day.outstanding.total for day in self.rows]),
@@ -196,7 +197,7 @@ class DayRange:
         return payload
 
 
-def build_range(repos: Repos, window: DayWindow, days: int) -> DayRange:
+def build_range(repos: Repos, window: DayWindow, days: int, *, trader_id: str | None = None) -> DayRange:
     """Read a run of days ending on ``window``, oldest first.
 
     A week is not one long window: a desk reads it day by day, because the question "which day was
@@ -206,10 +207,18 @@ def build_range(repos: Repos, window: DayWindow, days: int) -> DayRange:
     if days < 1:
         raise DutyloomError(ErrorCode.INVALID_PERIOD, "a run of days must last at least one day")
     windows = [window.previous(days - 1 - index) for index in range(days)]
-    return DayRange(window=window, days=days, rows=tuple(build(repos, day) for day in windows))
+    rows = tuple(build(repos, day, trader_id=trader_id) for day in windows)
+    book = (
+        rows[0].book
+        if days == 1
+        else trial_balance.build(repos, since=windows[0].starts_at, until=window.ends_at, trader_id=trader_id)
+    )
+    return DayRange(window=window, days=days, rows=rows, book=book)
 
 
-def build_range_by_trader(repos: Repos, window: DayWindow, days: int) -> DayMatrix:
+def build_range_by_trader(
+    repos: Repos, window: DayWindow, days: int, *, trader_id: str | None = None
+) -> DayMatrix:
     """The run of days folded per trader: who did the week's business, and who owes for it.
 
     The daily fold answers "who do I chase today"; this answers "who did the week". The window on the
@@ -218,94 +227,20 @@ def build_range_by_trader(repos: Repos, window: DayWindow, days: int) -> DayMatr
     """
     if days < 1:
         raise DutyloomError(ErrorCode.INVALID_PERIOD, "a run of days must last at least one day")
-    windows = [window.previous(days - 1 - index) for index in range(days)]
-    codes: dict[str, str] = {}
-    totals: dict[str, dict[str, DayCount]] = {}
+    rows = []
     for trader in repos.traders.every():
-        codes[trader.id] = trader.code
-    for trader_id, code in codes.items():
-        running = {
-            "lodged": DayCount(count=0, total=Money.zero()),
-            "assessed": DayCount(count=0, total=Money.zero()),
-            "collected": DayCount(count=0, total=Money.zero()),
-            "refunded": DayCount(count=0, total=Money.zero()),
-            "written_off": DayCount(count=0, total=Money.zero()),
-            "outstanding": DayCount(count=0, total=Money.zero()),
-        }
-        seen = False
-        for day in windows:
-            book = build(repos, day, trader_id=trader_id)
-            if (
-                book.lodged.count
-                or book.assessed.count
-                or book.collected.count
-                or book.refunded.count
-                or book.written_off.count
-            ):
-                seen = True
-            running["lodged"] = DayCount(
-                count=running["lodged"].count + book.lodged.count,
-                total=running["lodged"].total,
-            )
-            for key in ("assessed", "collected", "refunded", "written_off", "outstanding"):
-                running[key] = DayCount(
-                    count=running[key].count + getattr(book, key).count,
-                    total=Money(running[key].total.cents + getattr(book, key).total.cents),
-                )
-        if not seen:
+        if trader_id is not None and trader.id != trader_id:
             continue
-        totals[code] = running
-    rows = [
-        TraderDay(
-            trader=code,
-            lodged=counts["lodged"],
-            assessed=counts["assessed"],
-            collected=counts["collected"],
-            refunded=counts["refunded"],
-            written_off=counts["written_off"],
-            outstanding=counts["outstanding"],
-        )
-        for code, counts in totals.items()
-    ]
+        total = build_range(repos, window, days, trader_id=trader.id).total()
+        if any(m.count for m in total.book.movements):
+            rows.append(TraderDay(total.book, total.outstanding, trader.code))
     rows.sort(key=lambda row: (-row.outstanding.total.cents, row.trader))
     return DayMatrix(window=window, rows=tuple(rows))
 
 
 def build_by_trader(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> DayMatrix:
-    """The day, folded per trader.
-
-    A trader with two declarations in one day is one line here, not two: the question the fold
-    answers is "who do I chase", and the answer is an account, not a document.
-    """
-    codes: dict[str, str] = {}
-    rows: list[TraderDay] = []
-    for trader in repos.traders.every():
-        if trader_id is None or trader.id == trader_id:
-            codes[trader.id] = trader.code
-    for owner, code in sorted(codes.items(), key=lambda pair: pair[1]):
-        # cap:ok the day book takes no page: every trader's day is folded in full
-        book = build(repos, window, trader_id=owner)
-        if (
-            book.lodged.count == 0
-            and book.assessed.count == 0
-            and book.collected.count == 0
-            and book.refunded.count == 0
-            and book.written_off.count == 0
-        ):
-            continue
-        rows.append(
-            TraderDay(
-                trader=code,
-                lodged=book.lodged,
-                assessed=book.assessed,
-                collected=book.collected,
-                refunded=book.refunded,
-                written_off=book.written_off,
-                outstanding=book.outstanding,
-            )
-        )
-    rows.sort(key=lambda row: (-row.outstanding.total.cents, row.trader))
-    return DayMatrix(window=window, rows=tuple(rows))
+    """One account per line."""
+    return build_range_by_trader(repos, window, 1, trader_id=trader_id)
 
 
 def _sum(amounts: list[Money]) -> Money:
@@ -315,12 +250,23 @@ def _sum(amounts: list[Money]) -> Money:
 def build(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> DayBook:
     """Read one day out of the ledger."""
     start, end = window.starts_at, window.ends_at
-    lodged = repos.declarations.lodged_in_window(start=start, end=end, trader_id=trader_id)
-    payments = repos.billing.payments_in_window(start=start, end=end, trader_id=trader_id)
-    received = payments
-    refunds = repos.refunds.paid_in_window(start=start, end=end, trader_id=trader_id)
-    write_offs = repos.write_offs.in_window(start=start, end=end, trader_id=trader_id)
-    charges = repos.assessments.created_in_window(start=start, end=end, trader_id=trader_id)
+    book = trial_balance.build(repos, since=start, until=end, trader_id=trader_id)
+    # Keep the original heading mix even if the charge is subsequently replaced or voided.
+    owners = set()
+    lodged = set()
+    duties: dict[str, list[Money]] = {}
+    declarations: dict[str, set[str]] = {}
+    for trader in repos.traders.every():
+        if trader_id is not None and trader.id != trader_id:
+            continue
+        for at, kind, _, _, new in charge_changes(repos, trader.id, end):
+            if at < start or kind != "charge" or new is None:
+                continue
+            owners.add(trader.id)
+            lodged.add(new.declaration_id)
+            for line in repos.assessments.lines(new.id):
+                duties.setdefault(line.heading_code, []).append(line.duty)
+                declarations.setdefault(line.heading_code, set()).add(new.declaration_id)
     consumed = [
         QuotaDay(
             quota=row.quota,
@@ -332,25 +278,21 @@ def build(repos: Repos, window: DayWindow, *, trader_id: str | None = None) -> D
         for row in repos.quotas.consumed_in_window(start=start, end=end, trader_id=trader_id)
     ]
     by_heading = [
-        HeadingDay(
-            heading=row.heading,
-            duty=row.duty,
-            lines=row.lines,
-            declarations=row.declarations,
-        )
-        for row in repos.assessments.duty_by_heading_in_window(start=start, end=end, trader_id=trader_id)
+        HeadingDay(code, _sum(values), len(values), len(declarations[code]))
+        for code, values in duties.items()
     ]
+    by_heading.sort(key=lambda row: (-row.duty.cents, row.heading))
     balances = repos.assessments.balances_before(end, trader_id)
-    outstanding = [balances.get(charge.id, Money.zero()) for charge in charges]
+    outstanding = [
+        balances[charge.id]
+        for charge in repos.assessments.finalised_in_window(start=start, end=end, trader_id=trader_id)
+        if charge.declaration_id in lodged
+    ]
     return DayBook(
         window=window,
-        lodged=DayCount(count=len(lodged), total=Money.zero()),
-        assessed=DayCount(count=len(charges), total=_sum([charge.total for charge in charges])),
-        collected=DayCount(count=len(received), total=_sum([payment.amount for payment in received])),
-        refunded=DayCount(count=len(refunds), total=_sum([claim.amount for claim in refunds])),
-        written_off=DayCount(count=len(write_offs), total=_sum([row.amount for row in write_offs])),
-        outstanding=DayCount(count=len(charges), total=_sum(outstanding)),
-        traders=tuple(sorted({declaration.trader_id for declaration in lodged})),
+        book=book,
+        outstanding=DayCount(count=len(lodged), total=_sum(outstanding)),
+        traders=tuple(sorted(owners)),
         quota=tuple(consumed),
         headings=tuple(by_heading),
     )

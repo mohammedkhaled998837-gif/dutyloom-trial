@@ -41,7 +41,7 @@ from dutyloom.reports.month_close import MonthWindow
 )
 @click.pass_context
 def report_heading_trend(ctx: click.Context, heading_code: str, month_text: str | None, months: int) -> int:
-    """One heading, month by month, with the rate each month implied."""
+    """Net duty per month for one heading, including corrections and voids."""
     if months < 1:
         raise click.BadParameter("months has to be at least 1", param_hint="--months")
     app = app_of(ctx)
@@ -63,7 +63,7 @@ def report_heading_trend(ctx: click.Context, heading_code: str, month_text: str 
 def report_duty_by_trader(
     ctx: click.Context, since_text: str | None, until_text: str | None, limit: int
 ) -> int:
-    """Charged, collected and outstanding per trader, the one owing most first."""
+    """First charges, corrections, voids and balances per trader, largest debt first."""
     limit = require_limit(limit)
     app = app_of(ctx)
     with app.read() as repos:
@@ -124,7 +124,7 @@ def report_duty_by_declaration(ctx: click.Context, limit: int, trader_code: str 
 @click.option("--limit", type=int, default=100, show_default=True)
 @click.pass_context
 def report_duty_by_heading(ctx: click.Context, since: str | None, until: str | None, limit: int) -> int:
-    """Duty and value grouped by tariff heading."""
+    """Net duty and value by heading, including corrections and voids."""
     app = app_of(ctx)
     with app.read() as repos:
         report = duty_by_heading.build(
@@ -142,7 +142,7 @@ def report_duty_by_heading(ctx: click.Context, since: str | None, until: str | N
 @click.option("--headings", type=int, default=duty_matrix.DEFAULT_HEADINGS, show_default=True)
 @click.pass_context
 def report_duty_matrix(ctx: click.Context, month_text: str | None, months: int, headings: int) -> int:
-    """Duty per heading per month, so a heading's direction is visible in one row."""
+    """Net duty per heading per month, including corrections and voids."""
     if months < 1:
         raise click.BadParameter("months has to be at least 1", param_hint="--months")
     if headings < 1:
@@ -158,7 +158,7 @@ def report_duty_matrix(ctx: click.Context, month_text: str | None, months: int, 
 @click.option("--limit", type=int, default=24, show_default=True)
 @click.pass_context
 def report_revenue(ctx: click.Context, limit: int) -> int:
-    """Duty, tax and fees by month."""
+    """Monthly net duty, tax and fees with first charges, corrections and voids."""
     app = app_of(ctx)
     with app.read() as repos:
         report = revenue.build(repos, limit=limit)
@@ -207,7 +207,7 @@ def report_duty_by_origin(ctx: click.Context, since: str | None, until: str | No
 def report_duty_by_month(
     ctx: click.Context, month_text: str | None, months: int, trader_code: str | None
 ) -> int:
-    """Charged, collected and outstanding, month by month."""
+    """First charges, amendment differences, voids and closing balances by month."""
     app = app_of(ctx)
     with app.read() as repos:
         trader_id = require_trader(repos, trader_code).id if trader_code else None

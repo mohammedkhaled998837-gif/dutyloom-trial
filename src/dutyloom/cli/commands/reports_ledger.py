@@ -120,7 +120,7 @@ def report_recoveries(ctx: click.Context, since: str | None, until: str | None, 
 @click.option("--until", default=None, help=WINDOW_END_HELP)
 @click.pass_context
 def report_trial_balance(ctx: click.Context, since: str | None, until: str | None) -> int:
-    """Every movement in a period, and the position at the end of it."""
+    """Opening, first charges, amendment differences, voids, cash movements and closing."""
     app = app_of(ctx)
     with app.read() as repos:
         report = trial_balance.build(

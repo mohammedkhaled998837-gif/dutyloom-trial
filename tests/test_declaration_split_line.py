@@ -82,7 +82,7 @@ class TestSplitLine:
         )
         rows = _json(cli("declaration", "lines", "DECL-1"))["rows"]
         assert [row["quantity"] for row in rows] == ["7.5", "2.5"]
-        assert all(row["unit_price"] == "$900.00" for row in rows)
+        assert all(row["unit_price"] == "EUR 900.00" for row in rows)
         assert all(row["origin"] == "DE" for row in rows)
 
     def test_the_new_line_keeps_the_licence_reference(

@@ -383,7 +383,7 @@ class BondService:
                 details={"transit": transit_id, "days": days},
             )
         movement = self.repos.billing.get_transit(transit_id)
-        if movement.state is not TransitState.OPEN:
+        if movement.state is TransitState.CLOSED:
             raise DutyloomError(
                 ErrorCode.CONFLICT,
                 "this movement is closed, so it has no deadline to move",
@@ -423,8 +423,10 @@ class BondService:
         deadline = now + timedelta(days=days)
         return self.repos.billing.open_transit(declaration_id, bond_id, destination, deadline)
 
-    def close_transit(self, transit_id: str) -> TransitMovement:
-        return self.repos.billing.close_transit(transit_id, self.repos.session.clock.now())
+    def close_transit(self, transit_id: str, *, arrived_at: datetime | None = None) -> TransitMovement:
+        return self.repos.billing.close_transit(
+            transit_id, arrived_at or self.repos.session.clock.now(), explicit=arrived_at is not None
+        )
 
     def overdue_transits(self) -> list[TransitMovement]:
         now = self.repos.session.clock.now()

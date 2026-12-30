@@ -18,7 +18,7 @@ from dutyloom.domain.staleness import stale_declarations
 from dutyloom.ledger.balances import balance_for, interest_for
 from dutyloom.money import Money
 from dutyloom.spec.common import text_of
-from dutyloom.spec.enums import DeclarationState, DrawbackState, TransitState
+from dutyloom.spec.enums import DeclarationState, DrawbackState
 from dutyloom.store.declarations_repo import DeclarationFilter
 
 #: The row an exception lands in when nothing on it names a trader.
@@ -281,11 +281,7 @@ def _interest_due(repos: Repos, now: datetime, *, min_interest: Money) -> list[E
         if balance.outstanding.cents == 0:
             continue
         declaration = repos.declarations.get(assessment.declaration_id)
-        lodged = declaration.lodged_at or declaration.created_at
-        # Interest runs in days on the desk's calendar: a declaration lodged at 22:00 in Cairo
-        # is a day old the next morning, not the day after that.
-        due_on = day_of(lodged, repos.session.timezone)
-        interest = interest_for(repos, assessment, due_on=due_on, as_of=day_of(now, repos.session.timezone))
+        interest = interest_for(repos, assessment, as_of=day_of(now, repos.session.timezone))
         if repos.disputes.open_for(assessment.id) is not None:
             continue
         if repos.waivers.active_for(assessment.id) is not None:
@@ -369,7 +365,7 @@ def _overdue_transits(repos: Repos, now: datetime) -> list[Exception_]:
             trader=_code(repos, repos.declarations.get(movement.declaration_id).trader_id),
         )
         for movement in repos.billing.open_transits()
-        if movement.state is TransitState.OPEN and movement.is_overdue(now)
+        if movement.is_overdue(now)
     ]
 
 

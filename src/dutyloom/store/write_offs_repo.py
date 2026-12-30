@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 
-from dutyloom.clock import format_instant
+from dutyloom.clock import format_instant, parse_instant
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ids import EntityPrefix
 from dutyloom.money import Money, require_positive
@@ -72,6 +73,55 @@ class WriteOffsRepo:
             (assessment_id,),
         )
         return [WriteOff.from_row(row) for row in rows]
+
+    def fit_to_charge(self, old_id: str, new_id: str, room: int, at: datetime) -> None:
+        """Carry active write-offs once. Restore only the portion no longer owed.
+
+        Payments have already been carried. A correction can leave less unpaid
+        principal than was written off. Retain the original posting for prior closes.
+        """
+        stamp = format_instant(at)
+        for row in self.for_assessment(old_id):
+            if row.restored or not row.unrecovered.cents:
+                continue
+            kept = min(room, row.unrecovered.cents)
+            released = row.unrecovered.cents - kept
+            room -= kept
+            reason = "charge corrected or voided"
+            if kept:
+                self.session.execute(
+                    "UPDATE write_offs SET assessment_id=?, amount_cents=? WHERE id=?",
+                    (new_id, kept + row.recovered.cents, row.id),
+                )
+            else:
+                self.session.execute(
+                    "UPDATE write_offs SET restored_at=?,restore_reason=? WHERE id=?", (stamp, reason, row.id)
+                )
+            self.session.record(
+                "write_off",
+                row.id,
+                "carry",
+                {
+                    "from": old_id,
+                    "to": new_id,
+                    "effective_at": stamp,
+                    "trim_cents": released if kept else 0,
+                    "restored_cents": released,
+                },
+            )
+
+    def trims(self, write_off_id: str) -> list[tuple[datetime, Money]]:
+        """The partial restorations needed to read the original write-off."""
+        rows = self.session.query(
+            """
+            SELECT json_extract(payload,'$.effective_at') AS effective_at,
+                   json_extract(payload,'$.trim_cents') AS cents FROM audit_events
+            WHERE entity='write_off' AND action='carry' AND entity_id=?
+              AND json_extract(payload,'$.trim_cents')>0
+        """,
+            (write_off_id,),
+        )
+        return [(parse_instant(row["effective_at"]), Money(int(row["cents"]))) for row in rows]
 
     def require_recovery_total(self, unrecovered: int, amount: Money, declaration: str) -> None:
         """The same rule, asked against a total a caller has already summed.
@@ -163,7 +213,7 @@ class WriteOffsRepo:
         decision produced a real movement and undoing it would leave that money
         unexplained.
         """
-        rows = self.for_assessment(assessment_id)
+        rows = [row for row in self.for_assessment(assessment_id) if not row.restored]
         if not rows:
             raise DutyloomError(
                 ErrorCode.NOT_FOUND,
@@ -207,4 +257,9 @@ class WriteOffsRepo:
             "WHERE written_at >= ? AND written_at < ? AND (? IS NULL OR trader_id = ?) ORDER BY written_at",
             (format_instant(start), format_instant(end), trader_id, trader_id),
         )
-        return [WriteOff.from_row(row) for row in rows]
+        result = []
+        for raw in rows:
+            row = WriteOff.from_row(raw)
+            original = row.amount.cents + sum(m.cents for _, m in self.trims(row.id))
+            result.append(replace(row, amount=Money(original)))
+        return result

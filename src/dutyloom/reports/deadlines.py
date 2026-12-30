@@ -116,7 +116,7 @@ def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo | None =
     lines: list[DeadlineLine] = []
 
     for bond in repos.billing.bonds(limit=None):
-        if bond.state is not BondState.ACTIVE:
+        if bond.state is BondState.CLOSED:
             continue
         # An expired facility stays on the list while it is inside the horizon the other way:
         # the row that has already gone wrong is the one that needs a decision today.
@@ -130,7 +130,7 @@ def build(repos: Repos, *, horizon_days: int = HORIZON_DAYS, tz: tzinfo | None =
                 subject=bond.kind.value,
                 due_at=bond.valid_until,
                 days_left=days_left,
-                status=status_of(days_left, closing_days=horizon_days),
+                status=OVERDUE if bond.expired_at(now) else status_of(days_left, closing_days=horizon_days),
             )
         )
 

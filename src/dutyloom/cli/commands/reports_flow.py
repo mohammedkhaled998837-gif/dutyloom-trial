@@ -29,7 +29,7 @@ from dutyloom.reports.month_close import MonthWindow
 @click.option("--trader", "trader_code", default=None)
 @click.pass_context
 def report_month_close(ctx: click.Context, month_text: str, trader_code: str | None) -> int:
-    """Assessed, collected, returned and still owed for one month."""
+    """Opening, first charges, signed amendments, voids, cash movements and closing."""
     app = app_of(ctx)
     window = MonthWindow.parse(month_text, tz=app.settings.tz())
     with app.read() as repos:
@@ -108,7 +108,7 @@ def report_collections(
 @click.option("--trader", "trader_code", default=None)
 @click.pass_context
 def report_cash(ctx: click.Context, month_text: str, trader_code: str | None) -> int:
-    """Money in, money back out, and what stayed, for one month."""
+    """Monthly net cash. has_returns flags any reversals or paid refunds."""
     app = app_of(ctx)
     window = MonthWindow.parse(month_text, tz=app.settings.tz())
     with app.read() as repos:
@@ -151,9 +151,9 @@ def report_dwell(ctx: click.Context, limit: int) -> int:
 @click.option("--month", "month_text", required=True, help="The month to read, as YYYY-MM.")
 @click.pass_context
 def report_digest(ctx: click.Context, month_text: str) -> int:
-    """One month on one page: charged, collected, owed, cancelled, amended and stuck."""
+    """First charges, correction differences, voids and balances for one month."""
     app = app_of(ctx)
     window = MonthWindow.parse(month_text, tz=app.settings.tz())
     with app.read() as repos:
         report = digest.build(repos, window)
-    return emit_payload(ctx, report.to_dict(), title="month digest")
+    return emit_payload(ctx, {"rows": [report.to_dict()], **report.to_dict()}, title="month digest")

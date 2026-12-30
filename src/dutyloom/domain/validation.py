@@ -110,14 +110,14 @@ def require_reference(value: str, *, field: str = "reference") -> str:
 
 
 def require_country(value: str, *, field: str = "country") -> str:
-    raw = value.strip().upper()
-    if len(raw) != 2 or not raw.isalpha():
+    raw = value.strip()
+    if len(raw) != 2 or not raw.isascii() or not raw.isalpha():
         raise DutyloomError(
             ErrorCode.INVALID_INPUT,
             f"{field} must be a two-letter code",
             details={"value": value},
         )
-    return raw
+    return raw.upper()
 
 
 def require_currency(value: str) -> str:

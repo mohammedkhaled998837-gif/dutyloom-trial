@@ -133,7 +133,9 @@ class DisputeService:
             declaration=declaration.number,
             trader=self.repos.traders.get(dispute.trader_id).code,
             duty=assessment.duty,
-            balance=balance_for(self.repos, assessment).outstanding,
+            balance=balance_for(
+                self.repos, self.repos.assessments.latest_unchanged(assessment.id)
+            ).outstanding,
             refund=refunds[0] if refunds else None,
             days_open=(
                 day_of(end, self.repos.session.timezone)

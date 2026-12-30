@@ -21,6 +21,7 @@ from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.domain.staleness import STALE_DECLARATION_DAYS, stale_declarations
 from dutyloom.money import Money
+from dutyloom.reports.transit import CLOSING_DAYS
 from dutyloom.spec.common import text_of
 from dutyloom.spec.enums import BondState, DeclarationState
 from dutyloom.store.declarations_repo import DeclarationFilter
@@ -121,7 +122,20 @@ def build(repos: Repos, *, now: datetime | None = None) -> ActionList:
     today = day_of(moment, repos.session.timezone)
     rows: list[Action] = []
     rows.extend(_licences(repos, today))
-    rows.extend(_bonds(repos, today))
+    rows.extend(_bonds(repos, moment))
+    for movement in repos.billing.open_transits():
+        overdue = movement.is_overdue(moment)
+        if overdue or movement.days_left(moment, repos.session.timezone) <= CLOSING_DAYS:
+            rows.append(
+                Action(
+                    "transit_overdue" if overdue else "transit_due",
+                    movement.id,
+                    Priority.BLOCKING if overdue else Priority.DUE_SOON,
+                    day_of(movement.deadline_at, repos.session.timezone),
+                    None,
+                    f"{movement.destination} due {movement.deadline_at.isoformat()}",
+                )
+            )
     rows.extend(_instalments(repos, today))
     rows.extend(_refunds(repos))
     rows.extend(_holds(repos, today))
@@ -222,11 +236,14 @@ def _licences(repos: Repos, today: date) -> list[Action]:
     horizon = today + timedelta(days=LICENCE_WARNING_DAYS)
     rows: list[Action] = []
     for licence in repos.licences.all(limit=None):
-        if licence.period.end < today or licence.period.end > horizon:
+        expired = licence.is_expired(today)
+        if licence.period.end > horizon or licence.is_revoked:
+            continue
+        if expired and not repos.licences.covers_open(licence):
             continue
         rows.append(
             Action(
-                kind="licence_expiring",
+                kind="licence_expired" if expired else "licence_expiring",
                 reference=licence.reference,
                 priority=Priority.BLOCKING,
                 due_on=licence.period.end,
@@ -237,18 +254,22 @@ def _licences(repos: Repos, today: date) -> list[Action]:
     return rows
 
 
-def _bonds(repos: Repos, today: date) -> list[Action]:
+def _bonds(repos: Repos, moment: datetime) -> list[Action]:
+    today = day_of(moment, repos.session.timezone)
     horizon = today + timedelta(days=BOND_WARNING_DAYS)
     rows: list[Action] = []
     for bond in repos.billing.bonds(limit=None):
-        if bond.state is not BondState.ACTIVE:
+        expired = bond.expired_at(moment)
+        if bond.state is BondState.CLOSED:
+            continue
+        if expired and not (bond.used.cents or repos.billing.open_transits_for_bond(bond.id)):
             continue
         end = day_of(bond.valid_until, repos.session.timezone)
-        if end < today or end > horizon:
+        if end > horizon:
             continue
         rows.append(
             Action(
-                kind="bond_expiring",
+                kind="bond_expired" if expired else "bond_expiring",
                 reference=bond.reference,
                 priority=Priority.BLOCKING,
                 due_on=end,

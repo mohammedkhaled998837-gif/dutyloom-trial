@@ -41,6 +41,26 @@ class BillingRepo(BondBook, TransitBook, PaymentQueries):
     def record_payment(self, draft: PaymentDraft) -> Payment:
         self.session.require_occurred(draft.received_at)
         require_positive(draft.amount, what="payment")
+        if draft.method is PaymentMethod.TRANSFER:
+            existing = self.session.query_one(
+                """
+                SELECT id FROM payments WHERE trader_id=? AND amount_cents=? AND received_at=?
+                    AND reference IS ? AND method=? LIMIT 1
+            """,
+                (
+                    draft.trader_id,
+                    draft.amount.cents,
+                    format_instant(draft.received_at),
+                    draft.reference,
+                    draft.method.value,
+                ),
+            )
+            if existing is not None:
+                raise DutyloomError(
+                    ErrorCode.CONFLICT,
+                    "this transfer is already recorded",
+                    details={"payment": existing["id"], "reference": draft.reference},
+                )
         payment_id = self.session.ids.new(EntityPrefix.PAYMENT)
         self.session.execute(
             """

@@ -65,9 +65,9 @@ class PlannedDeclaration:
             "number": self.number,
             "shipment": self.shipment,
             "currency": self.currency,
-            "freight": self.freight.format(symbol="$"),
-            "insurance": self.insurance.format(symbol="$"),
-            "other_costs": self.other_costs.format(symbol="$"),
+            "freight": self.freight.invoice(self.currency),
+            "insurance": self.insurance.invoice(self.currency),
+            "other_costs": self.other_costs.invoice(self.currency),
         }
 
 

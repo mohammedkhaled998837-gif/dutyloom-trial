@@ -11,6 +11,7 @@ from __future__ import annotations
 import click
 
 from dutyloom.cli.common import app_of, emit_payload, plan_or_apply, require_declaration
+from dutyloom.clock import parse_instant
 from dutyloom.domain.bonds import BondService
 
 
@@ -51,14 +52,21 @@ def register_bond_transit(group: click.Group) -> None:
 
     @group.command("transit-close")
     @click.option("--transit", "transit_id", required=True)
+    @click.option("--arrived-at", help="Actual arrival instant with offset, required after the deadline.")
     @click.option("--dry-run", is_flag=True, help="Close the movement and undo it, so the report is real.")
     @click.pass_context
-    def bond_transit_close(ctx: click.Context, transit_id: str, dry_run: bool) -> int:
+    def bond_transit_close(ctx: click.Context, transit_id: str, dry_run: bool, arrived_at: str | None) -> int:
         """Close a bonded movement that arrived."""
         app = app_of(ctx)
         with app.write() as repos:
             service = BondService(repos)
-            movement = plan_or_apply(repos, dry_run, lambda: service.close_transit(transit_id))
+            movement = plan_or_apply(
+                repos,
+                dry_run,
+                lambda: service.close_transit(
+                    transit_id, arrived_at=parse_instant(arrived_at) if arrived_at else None
+                ),
+            )
         detail = movement.to_dict()
         detail["dry_run"] = dry_run
         return emit_payload(ctx, {"rows": [detail], "transit": movement.id}, title="bonded movement")
@@ -90,9 +98,15 @@ def register_bond_transit(group: click.Group) -> None:
         app = app_of(ctx)
         with app.read() as repos:
             movements = repos.billing.open_transits()
+            now = repos.session.clock.now()
         return emit_payload(
             ctx,
-            {"rows": [movement.to_dict() for movement in movements], "count": len(movements)},
+            {
+                "rows": [
+                    {**movement.to_dict(), "overdue": movement.is_overdue(now)} for movement in movements
+                ],
+                "count": len(movements),
+            },
             title="bonded movements",
         )
 
@@ -103,7 +117,7 @@ def register_bond_transit(group: click.Group) -> None:
         app = app_of(ctx)
         with app.read() as repos:
             movements = BondService(repos).overdue_transits()
-        rows = [movement.to_dict() for movement in movements]
+        rows = [{**movement.to_dict(), "overdue": True} for movement in movements]
         return emit_payload(
             ctx,
             {"rows": rows, "count": len(rows), "overdue": len(rows)},

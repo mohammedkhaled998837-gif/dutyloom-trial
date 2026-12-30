@@ -12,6 +12,7 @@ from __future__ import annotations
 from dutyloom.domain.declaration_guards import DeclarationGuards
 from dutyloom.domain.validation import (
     require_code,
+    require_country,
     require_description,
     require_notes,
 )
@@ -59,7 +60,7 @@ class DeclarationLineEditing(DeclarationGuards):
             description=require_description(description),
             quantity=quantity,
             unit_price=unit_price,
-            origin_country=require_code(origin_country, field="origin country"),
+            origin_country=require_country(origin_country, field="origin country"),
             preference_program_id=preference_program_id,
             certificate_ref=certificate,
             licence_ref=reference,
@@ -280,7 +281,9 @@ class DeclarationLineEditing(DeclarationGuards):
             quantity=quantity,
             unit_price=unit_price,
             origin_country=(
-                require_code(origin_country, field="origin country") if origin_country is not None else None
+                require_country(origin_country, field="origin country")
+                if origin_country is not None
+                else None
             ),
         )
 

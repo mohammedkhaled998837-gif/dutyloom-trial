@@ -20,6 +20,7 @@ from dutyloom.domain.declarations import DeclarationService
 from dutyloom.domain.validation import require_reason
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.ledger import balance_for
+from dutyloom.ledger.balances import unpaid_layers
 from dutyloom.money import Money, require_positive
 from dutyloom.spec.assessments import Assessment
 from dutyloom.spec.billing import Payment, PaymentAllocation
@@ -102,19 +103,29 @@ class PaymentService:
             self.allocate_all(result, at_receipt=True)
         return result
 
+    def _distribution(self, trader_id: str, budget: Money) -> list[tuple[Assessment, Money]]:
+        """Spend oldest principal first across declarations, then combine each posting."""
+        queue = [
+            (at, assessment, cents)
+            for assessment in self.repos.assessments.outstanding(trader_id)
+            for at, cents in unpaid_layers(self.repos, assessment)
+        ]
+        left = budget.cents
+        by_charge: dict[Assessment, int] = {}
+        for _, assessment, cents in sorted(queue, key=lambda layer: layer[0]):
+            if left <= 0:
+                break
+            taken = min(left, cents)
+            by_charge[assessment] = by_charge.get(assessment, 0) + taken
+            left -= taken
+        return [(assessment, Money(cents)) for assessment, cents in by_charge.items()]
+
     def allocate_all(
         self, result: PaymentResult, *, max_amount: Money | None = None, at_receipt: bool = False
     ) -> PaymentResult:
         """Apply the payment's remaining money across the trader's open assessments."""
-        outstanding = self.repos.assessments.outstanding(result.payment.trader_id)
-        remaining = result.unallocated if max_amount is None else max_amount
-        for assessment in outstanding:
-            if remaining.cents <= 0:
-                break
-            due = self.balance_of(assessment)
-            if due.cents <= 0:
-                continue
-            applied = due if due.cents <= remaining.cents else remaining
+        budget = result.unallocated if max_amount is None else max_amount
+        for assessment, applied in self._distribution(result.payment.trader_id, budget):
             self.repos.billing.allocate(
                 result.payment.id,
                 assessment.id,
@@ -128,9 +139,6 @@ class PaymentService:
                     amount=applied,
                 )
             )
-            remaining = Money(remaining.cents - applied.cents)
-            # What is left on the payment is what it held less what this walk applied: a cap
-            # limits the spread, it does not invent money the payment never had.
             result.unallocated = Money(result.unallocated.cents - applied.cents)
             if self.balance_of(assessment).cents == 0:
                 self._settle(assessment, result)
@@ -284,13 +292,8 @@ class PaymentService:
         budget = unallocated if max_amount is None else max_amount
         result = PaymentResult(payment=payment, unallocated=unallocated)
         planned = 0
-        for assessment in self.repos.assessments.outstanding(payment.trader_id):
-            if budget.cents <= 0:
-                break
+        for assessment, applied in self._distribution(payment.trader_id, budget):
             due = self.balance_of(assessment)
-            if due.cents <= 0:
-                continue
-            applied = due if due.cents <= budget.cents else budget
             number = self._declaration_number(assessment)
             result.allocations.append(
                 AllocationOutcome(assessment_id=assessment.id, declaration_number=number, amount=applied)
@@ -298,7 +301,6 @@ class PaymentService:
             if applied.cents == due.cents:
                 result.settled_declarations.append(number)
             planned += applied.cents
-            budget = Money(budget.cents - applied.cents)
         # What is left on the payment is the credit less what the plan would apply.
         result.unallocated = Money(unallocated.cents - planned)
         return result

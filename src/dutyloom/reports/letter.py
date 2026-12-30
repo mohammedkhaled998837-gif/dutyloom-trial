@@ -16,6 +16,7 @@ from typing import Any
 from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.ledger import balance_for
+from dutyloom.ledger.balances import oldest_unpaid
 from dutyloom.money import Money
 from dutyloom.reports.statement import build as build_statement
 from dutyloom.store.traders_repo import TraderFilter
@@ -106,7 +107,7 @@ def build(repos: Repos, trader_id: str, *, greeting: str | None = None) -> Lette
         if outstanding.cents == 0:
             continue
         declaration = repos.declarations.get(assessment.declaration_id)
-        lodged = day_of(declaration.lodged_at or declaration.created_at, repos.session.timezone)
+        lodged = day_of(oldest_unpaid(repos, assessment, outstanding), repos.session.timezone)
         rows.append(
             LetterLine(
                 declaration=declaration.number,

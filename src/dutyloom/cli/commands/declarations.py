@@ -13,7 +13,6 @@ from dutyloom.cli.common import (
     require_declaration,
     require_trader,
 )
-from dutyloom.clock import day_of
 from dutyloom.domain.declarations import DeclarationService
 from dutyloom.domain.validation import require_code, require_reference
 from dutyloom.ledger.balances import interest_for
@@ -127,8 +126,7 @@ def declaration_show(ctx: click.Context, number: str) -> int:
             ).format(symbol="$")
             # What waiting has cost on this file, at the configured late rate. Reported
             # only: the ledger has no row for it, so it is shown beside the balance.
-            due_on = day_of(declaration.lodged_at or declaration.created_at, repos.session.timezone)
-            payload["interest"] = interest_for(repos, current, due_on=due_on).format(symbol="$")
+            payload["interest"] = interest_for(repos, current).format(symbol="$")
             # The decisions behind that figure, newest last, so a zero can be explained.
             payload["interest_waivers"] = [
                 waiver.to_dict() for waiver in repos.waivers.for_declaration(declaration.id)

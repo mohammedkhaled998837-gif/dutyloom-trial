@@ -29,9 +29,9 @@ class TestValuation:
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
         payload = _json(cli("declaration", "valuation", "DECL-1"))
-        assert payload["freight"] == "$100.00"
-        assert payload["insurance"] == "$20.00"
-        assert payload["other_costs"] == "$0.00"
+        assert payload["freight"] == "EUR 100.00"
+        assert payload["insurance"] == "EUR 20.00"
+        assert payload["other_costs"] == "EUR 0.00"
 
     def test_the_totals_add_up(self, cli: Callable[..., CliResult], lodged: dict[str, str]) -> None:
         payload = _json(cli("declaration", "valuation", "DECL-1"))

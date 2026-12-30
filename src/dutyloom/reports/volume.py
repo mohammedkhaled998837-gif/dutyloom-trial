@@ -15,6 +15,7 @@ from typing import Any
 
 from dutyloom.clock import month_key
 from dutyloom.domain.context import Repos
+from dutyloom.domain.trader_statement import charge_changes
 from dutyloom.spec.declarations import Declaration
 from dutyloom.spec.enums import DeclarationState
 from dutyloom.store.declarations_repo import DeclarationFilter
@@ -126,15 +127,18 @@ def build(
     for declaration in declarations:
         born = month_key(declaration.created_at, repos.session.timezone)
         created[born] = created.get(born, 0) + 1
-        if declaration.lodged_at is not None:
-            key = month_key(declaration.lodged_at, repos.session.timezone)
-            lodged[key] = lodged.get(key, 0) + 1
         if declaration.released_at is not None:
             key = month_key(declaration.released_at, repos.session.timezone)
             released[key] = released.get(key, 0) + 1
         if declaration.state is DeclarationState.VOID:
             key = month_key(declaration.updated_at, repos.session.timezone)
             voided[key] = voided.get(key, 0) + 1
+    # A correction replaces declaration.lodged_at. Count the file on its first lodgement.
+    for owner in {declaration.trader_id for declaration in declarations}:
+        for at, kind, _, _, _ in charge_changes(repos, owner, repos.session.tomorrow()):
+            if kind == "charge":
+                key = month_key(at, repos.session.timezone)
+                lodged[key] = lodged.get(key, 0) + 1
     labels = sorted(set(created) | set(lodged) | set(released) | set(voided))
     keep = max(1, months)
     rows = tuple(

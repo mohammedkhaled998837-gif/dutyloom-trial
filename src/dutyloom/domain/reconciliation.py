@@ -8,7 +8,7 @@ trader shows up before month end rather than at an audit.
 The matching rules are deliberately boring and ordered, because a broker has to
 be able to explain every line to an auditor:
 
-1. same normalised reference and same amount - matched;
+1. same normalised reference and signed amount - matched, or returned for reversed payments;
 2. same amount, exactly one candidate in the window - probable;
 3. same reference, different amount - amount mismatch, worth a human look;
 4. same amount, several candidates - ambiguous, never guessed;
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from enum import Enum
 from typing import Final
@@ -40,6 +40,7 @@ _NON_ALNUM = re.compile(r"[^0-9A-Z]")
 class MatchKind(str, Enum):
     """How one statement line relates to the ledger."""
 
+    RETURNED = "returned"
     MATCHED = "matched"
     PROBABLE = "probable"
     AMOUNT_MISMATCH = "amount_mismatch"
@@ -50,7 +51,7 @@ class MatchKind(str, Enum):
     @property
     def is_exception(self) -> bool:
         """True when a person has to look at this line."""
-        return self not in {MatchKind.MATCHED, MatchKind.PROBABLE}
+        return self not in {MatchKind.MATCHED, MatchKind.PROBABLE, MatchKind.RETURNED}
 
 
 @dataclass(frozen=True)
@@ -187,6 +188,15 @@ class Reconciler:
         payments = self.repos.billing.payments_in_window(
             start=window_start, end=window_end, trader_id=trader.id, limit=MAX_WINDOW_PAYMENTS
         )
+        # One payment can have two bank movements, on different dates. Match each once.
+        returns = self.repos.billing.payments_in_window(
+            start=window_start, end=window_end, trader_id=trader.id, reversals=True, limit=MAX_WINDOW_PAYMENTS
+        )
+        payments.extend(
+            replace(p, received_at=p.reversed_at, amount=-p.amount)
+            for p in returns
+            if p.reversed_at is not None
+        )
         return self._match(lines, payments, tolerance_days=tolerance_days)
 
     def _match(
@@ -199,7 +209,11 @@ class Reconciler:
         result = ReconciliationResult(matches=[], tolerance_days=tolerance_days)
         remaining = list(payments)
         for line in lines:
-            within = [p for p in remaining if self._within(line, p, tolerance_days)]
+            within = [
+                p
+                for p in remaining
+                if (p.amount.cents < 0) == (line.amount.cents < 0) and self._within(line, p, tolerance_days)
+            ]
             same_reference = [
                 p for p in within if normalise_reference(p.reference) == line.normalised_reference
             ]
@@ -207,6 +221,9 @@ class Reconciler:
             chosen, kind, note = self._choose(line, within, same_reference, same_amount)
             if chosen is not None:
                 remaining.remove(chosen)
+                if chosen.is_reversed and not kind.is_exception:
+                    kind = MatchKind.RETURNED
+                    note = "bank reversal" if chosen.amount.cents < 0 else "receipt subsequently returned"
             result.matches.append(Match(kind=kind, statement=line, payment=chosen, note=note))
         for payment in remaining:
             result.matches.append(

@@ -90,7 +90,7 @@ class BondReport:
 
 def status_of(
     bond: Bond,
-    today: date,
+    today: date | datetime,
     *,
     expiring_days: int = EXPIRING_DAYS,
     tz: tzinfo = UTC,
@@ -103,7 +103,11 @@ def status_of(
     if bond.state is BondState.CLOSED:
         return CLOSED
     expires = day_of(bond.valid_until, tz)
-    if bond.expired_on(today, tz):
+    if isinstance(today, datetime):
+        if bond.expired_at(today):
+            return EXPIRED
+        today = day_of(today, tz)
+    elif bond.expired_on(today, tz):
         return EXPIRED
     if (expires - today).days <= expiring_days:
         return EXPIRING
@@ -136,7 +140,7 @@ def build(
                 used=bond.used,
                 valid_until=bond.valid_until,
                 days_left=(day_of(bond.valid_until, tz) - today).days,
-                status=status_of(bond, today, expiring_days=expiring_days, tz=tz),
+                status=status_of(bond, now, expiring_days=expiring_days, tz=tz),
             )
         )
     lines.sort(key=lambda line: (line.status == CLOSED, line.days_left, line.reference))

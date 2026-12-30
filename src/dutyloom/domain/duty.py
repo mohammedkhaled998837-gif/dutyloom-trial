@@ -70,17 +70,37 @@ class QuotaDecision:
     available: Quantity
 
 
-def base_duty(heading: Heading, value: Money, quantity: Quantity) -> Money:
-    """The heading's own duty before any preference, quota or clamp."""
-    if heading.basis is DutyBasis.AD_VALOREM:
-        return heading.ad_valorem_rate.apply(value)
+def _normal_rule(heading: Heading, value: Money, quantity: Quantity) -> tuple[Money, RateApplied]:
+    """Select the amount and its rule together, retaining ad valorem on ties."""
     if heading.basis is DutyBasis.SPECIFIC:
-        return quantity.times_money(heading.specific_rate)
-    ad_valorem = heading.ad_valorem_rate.apply(value)
-    specific = quantity.times_money(heading.specific_rate)
-    if heading.basis is DutyBasis.COMPOUND_MAX:
-        return ad_valorem if ad_valorem.cents >= specific.cents else specific
-    return ad_valorem if ad_valorem.cents <= specific.cents else specific
+        return quantity.times_money(heading.specific_rate), RateApplied.SPECIFIC
+    ad = heading.ad_valorem_rate.apply(value)
+    if heading.basis is not DutyBasis.AD_VALOREM:
+        specific = quantity.times_money(heading.specific_rate)
+        if (heading.basis is DutyBasis.COMPOUND_MAX and specific > ad) or (
+            heading.basis is DutyBasis.COMPOUND_MIN and specific < ad
+        ):
+            return specific, RateApplied.SPECIFIC
+    return ad, RateApplied.AD_VALOREM
+
+
+def base_duty(heading: Heading, value: Money, quantity: Quantity) -> Money:
+    """The normal duty before the heading limits."""
+    return _normal_rule(heading, value, quantity)[0]
+
+
+def can_reduce(heading: Heading, rate: Rate) -> bool:
+    """A simple percentage can be compared directly only without a minimum."""
+    return (
+        heading.min_duty is not None
+        or heading.basis is not DutyBasis.AD_VALOREM
+        or rate.basis_points < heading.ad_valorem_rate.basis_points
+    )
+
+
+def preferential_duty(preference: PreferenceDecision, value: Money, normal: Money) -> Money:
+    """Only the normal comparator carries the heading limits."""
+    return min_money(preference.rate.apply(value), normal)
 
 
 def clamp(heading: Heading, duty: Money) -> Money:
@@ -122,12 +142,12 @@ def compute(
             rate_bp=0,
             note=(f"value at or below the de minimis threshold of {heading.de_minimis.format(symbol='$')}"),
         )
-    normal = clamp(heading, base_duty(heading, value, quantity))
+    base, basis = _normal_rule(heading, value, quantity)
+    normal = clamp(heading, base)
     if quota is not None and quota.available.milli > 0:
         return _apply_quota(value, quantity, normal, preference, quota)
     if preference is not None:
-        preferred = clamp(heading, preference.rate.apply(value))
-        chosen = preferred if preferred.cents <= normal.cents else normal
+        chosen = preferential_duty(preference, value, normal)
         return DutyOutcome(
             duty=chosen,
             basis=RateApplied.PREFERENCE,
@@ -136,8 +156,8 @@ def compute(
         )
     return DutyOutcome(
         duty=normal,
-        basis=_basis_of(heading),
-        rate_bp=_rate_bp_of(heading),
+        basis=basis,
+        rate_bp=0 if basis is RateApplied.SPECIFIC else heading.ad_valorem_rate.basis_points,
     )
 
 
@@ -155,7 +175,7 @@ def _apply_quota(
     if out_quota_quantity.milli == 0:
         out_quota_duty = Money.zero()
     elif preference is not None:
-        out_quota_duty = min_money(preference.rate.apply(out_quota_value), normal)
+        out_quota_duty = preferential_duty(preference, out_quota_value, normal)
     else:
         share = _proportion(out_quota_quantity, quantity)
         out_quota_duty = Money(int((Decimal(normal.cents) * share).to_integral_value()))
@@ -180,18 +200,6 @@ def _proportion(part: Quantity, whole: Quantity) -> Decimal:
 
 def min_money(left: Money, right: Money) -> Money:
     return left if left.cents <= right.cents else right
-
-
-def _basis_of(heading: Heading) -> RateApplied:
-    if heading.basis is DutyBasis.SPECIFIC:
-        return RateApplied.SPECIFIC
-    return RateApplied.AD_VALOREM
-
-
-def _rate_bp_of(heading: Heading) -> int:
-    if heading.basis is DutyBasis.SPECIFIC:
-        return 0
-    return heading.ad_valorem_rate.basis_points
 
 
 def exempt() -> DutyOutcome:

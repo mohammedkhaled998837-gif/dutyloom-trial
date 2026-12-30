@@ -23,6 +23,7 @@ from dutyloom.spec.common import (
     optional_text_of,
     text_of,
 )
+from dutyloom.store.assessment_totals import SAME_PRINCIPAL
 from dutyloom.store.db import Session
 
 _COLUMNS = (
@@ -158,7 +159,7 @@ class InterestWaiversRepo:
         day = on or self.session.today()
         rows = self.session.query(
             f"SELECT {_COLUMNS} FROM interest_waivers "
-            "WHERE assessment_id = ? AND revoked_at IS NULL ORDER BY waived_at DESC",
+            f"WHERE assessment_id IN ({SAME_PRINCIPAL}) AND revoked_at IS NULL ORDER BY waived_at DESC",
             (assessment_id,),
         )
         for row in rows:

@@ -20,9 +20,10 @@ balance, and a broker who has not decided to charge it should not have it in the
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.spec.assessments import Assessment
@@ -93,11 +94,56 @@ def days_late(*, due_on: date, today: date, grace_days: int = 0) -> int:
     return max(0, (today - start).days)
 
 
+def unpaid_layers(
+    repos: Repos, assessment: Assessment, outstanding: Money | None = None
+) -> list[tuple[datetime, int]]:
+    """Oldest first. Read only through the version that stood at the requested close.
+
+    Each increase starts a layer. A decrease trims the newest principal first.
+    Settlements consume the oldest principal, leaving the newest outstanding cents.
+    """
+    if outstanding is None:
+        outstanding = balance_for(repos, assessment).outstanding
+    versions = repos.assessments.versions(assessment.declaration_id)
+    layers: list[tuple[datetime, int]] = []
+    previous = 0
+    for version in versions:
+        if version.version > assessment.version:
+            break
+        delta = version.total.cents - previous
+        previous = version.total.cents
+        if delta > 0:
+            at = version.created_at
+            if len(versions) == 1:
+                lodged = repos.declarations.get(assessment.declaration_id).lodged_at
+                if lodged is not None:
+                    at = min(lodged, at)
+            layers.append((at, delta))
+        while delta < 0:
+            at, cents = layers.pop()
+            delta += cents
+            if delta > 0:
+                layers.append((at, delta))
+    left = outstanding.cents
+    unpaid = []
+    for at, cents in reversed(layers):
+        if left <= 0:
+            break
+        unpaid.append((at, min(cents, left)))
+        left -= cents
+    return unpaid[::-1]
+
+
+def oldest_unpaid(repos: Repos, assessment: Assessment, outstanding: Money) -> datetime:
+    layers = unpaid_layers(repos, assessment, outstanding)
+    return layers[0][0] if layers else assessment.created_at
+
+
 def interest_for(
     repos: Repos,
     assessment: Assessment,
     *,
-    due_on: date,
+    due_on: date | None = None,
     as_of: date | None = None,
     respect_waiver: bool = True,
     outstanding: Money | None = None,
@@ -119,10 +165,13 @@ def interest_for(
         # punish the trader for asking the question the dispute exists to settle.
         return Money.zero()
     settings_rate = repos.settings.late_interest_rate()
-    late = days_late(due_on=due_on, today=today, grace_days=repos.settings.late_grace_days())
-    if outstanding is None:
-        outstanding = balance_for(repos, assessment).outstanding
-    return Money(late_interest_cents(outstanding.cents, rate_bp=settings_rate.basis_points, days_late=late))
+    grace = repos.settings.late_grace_days()
+    total = 0
+    for at, cents in unpaid_layers(repos, assessment, outstanding):
+        due = due_on or day_of(at, repos.session.timezone)
+        late = days_late(due_on=due, today=today, grace_days=grace)
+        total += late_interest_cents(cents, rate_bp=settings_rate.basis_points, days_late=late)
+    return Money(total)
 
 
 def balance_for(repos: Repos, assessment: Assessment) -> Balance:

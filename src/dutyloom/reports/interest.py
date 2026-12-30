@@ -167,16 +167,18 @@ def lines_before(
 ) -> tuple[InterestLine, ...]:
     """For both the month and a statement, exclude later payments and decisions."""
     waived = {
-        row.assessment_id
+        version_id
         for row in repos.waivers.all_waivers()
         if row.waived_at < cutoff
         and (row.revoked_at is None or row.revoked_at >= cutoff)
         and (row.expires_on is None or row.expires_on >= end)
+        for version_id in repos.assessments.same_principal_ids(row.assessment_id)
     }
     disputed = {
-        row.assessment_id
+        version_id
         for row in repos.disputes.all()
         if row.opened_at < cutoff and (row.resolved_at is None or row.resolved_at >= cutoff)
+        for version_id in repos.assessments.same_principal_ids(row.assessment_id)
     }
     lines: list[InterestLine] = []
     for aid, outstanding in repos.assessments.balances_before(cutoff, trader_id).items():
@@ -184,17 +186,12 @@ def lines_before(
             continue
         assessment = repos.assessments.get(aid)
         declaration = repos.declarations.get(assessment.declaration_id)
-        lodged = min(declaration.lodged_at or assessment.created_at, assessment.created_at)
-        due_on = day_of(lodged, repos.session.timezone)
         at_end = at_start = Money.zero()
         if not respect_waiver or (aid not in waived and aid not in disputed):
-            at_end = interest_for(
-                repos, assessment, due_on=due_on, as_of=end, respect_waiver=False, outstanding=outstanding
-            )
+            at_end = interest_for(repos, assessment, as_of=end, respect_waiver=False, outstanding=outstanding)
             at_start = interest_for(
                 repos,
                 assessment,
-                due_on=due_on,
                 as_of=start - timedelta(days=1),
                 respect_waiver=False,
                 outstanding=outstanding,

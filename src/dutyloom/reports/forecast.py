@@ -18,7 +18,7 @@ from typing import Any
 
 from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
-from dutyloom.ledger import balance_for
+from dutyloom.ledger.balances import unpaid_layers
 from dutyloom.money import Money
 
 DEFAULT_WEEKS = 8
@@ -109,7 +109,7 @@ def build(
     for assessment in repos.assessments.outstanding(trader_id):
         if repos.plans.find_for_assessment(assessment.id) is not None:
             continue
-        owed = balance_for(repos, assessment).outstanding
+        owed = Money(sum(cents for _, cents in unpaid_layers(repos, assessment)))
         if owed.cents == 0:
             continue
         undated += owed.cents

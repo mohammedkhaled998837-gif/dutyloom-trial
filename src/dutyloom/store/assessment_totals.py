@@ -15,7 +15,6 @@ from dutyloom.clock import format_instant
 from dutyloom.spec.assessments import (
     HeadingTotals,
     LicenceTotals,
-    MonthTotals,
     OriginTotals,
     ProgramTotals,
     QuotaTotals,
@@ -24,32 +23,36 @@ from dutyloom.spec.common import Row
 from dutyloom.store.db import Session
 from dutyloom.store.sql import limit_tail
 
-
 # a is the assessment and d its declaration. A later amendment or void must
 # not erase a charge from a close that preceded that decision.
-def _in_force(*, by_month: bool = False) -> str:
-    """For a series, compare each decision with the close of its charge's desk month."""
-
-    def later(stamp: str) -> str:
-        if by_month:
-            return f"desk_month({stamp}) > desk_month(a.created_at)"
-        return f"{stamp} >= ?"
-
-    return f"""(
+IN_FORCE = """(
     (a.state = 'final' AND d.state <> 'void')
     OR (a.state = 'superseded' AND EXISTS (
         SELECT 1 FROM assessments replacement
-         WHERE replacement.id = a.superseded_by AND {later("replacement.created_at")}
+         WHERE replacement.id = a.superseded_by AND replacement.created_at >= ?
     ))
     OR (a.state = 'void' AND EXISTS (
         SELECT 1 FROM audit_events v WHERE v.entity = 'assessment'
-           AND v.entity_id = a.id AND v.action = 'transition' AND {later("v.at")}
+           AND v.entity_id = a.id AND v.action = 'transition' AND v.at >= ?
            AND json_extract(v.payload, '$.to') = 'void'
     ))
 )"""
 
 
-IN_FORCE = _in_force()
+# Same principal across consecutive versions only. A fall followed by a rise
+# back to the old total is a new layer and cannot inherit the earlier decision.
+SAME_PRINCIPAL = """
+    SELECT peer.id FROM assessments a
+      JOIN assessments peer ON peer.declaration_id = a.declaration_id
+     WHERE a.id = ? AND peer.total_cents = a.total_cents
+       AND NOT EXISTS (
+           SELECT 1 FROM assessments other
+            WHERE other.declaration_id = a.declaration_id
+              AND other.version BETWEEN MIN(a.version, peer.version) AND MAX(a.version, peer.version)
+              AND other.total_cents <> a.total_cents
+       )
+     ORDER BY peer.version
+"""
 
 
 # Start from the live links. Undo only changes that happened after the
@@ -117,32 +120,6 @@ class AssessmentTotalsQueries:
     """
 
     session: Session
-
-    def monthly_totals(self, *, limit: int | None = None) -> list[MonthTotals]:
-        """Assessed money by the month the declaration was lodged.
-
-        Every month on the book by default: a revenue report read off the newest page of months
-        is a revenue report of the newest page of months.
-        """
-        tail, tail_params = limit_tail(limit)
-        rows = self.session.query(
-            f"""
-            SELECT desk_month(a.created_at)  AS month,
-                   COUNT(DISTINCT d.id)       AS declarations,
-                   SUM(a.customs_value_cents) AS value_cents,
-                   SUM(a.duty_cents)          AS duty_cents,
-                   SUM(a.tax_cents)           AS tax_cents,
-                   SUM(a.fees_cents)          AS fees_cents
-              FROM assessments a
-              JOIN declarations d ON d.id = a.declaration_id
-             WHERE {_in_force(by_month=True)}
-             GROUP BY month
-             ORDER BY month DESC
-             {tail}
-            """,
-            tuple(tail_params),
-        )
-        return [MonthTotals.from_row(row) for row in rows]
 
     def heading_totals(
         self,

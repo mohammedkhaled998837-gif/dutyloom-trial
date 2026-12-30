@@ -15,6 +15,7 @@ from typing import Any
 
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
+from dutyloom.reports import duty_by_heading
 from dutyloom.reports.month_close import MonthWindow
 
 DEFAULT_MONTHS = 6
@@ -118,7 +119,9 @@ def build(
     totals: dict[str, list[int]] = {}
     descriptions: dict[str, str] = {}
     for window in windows:
-        for row in repos.assessments.heading_totals(since=window.starts_at, until=window.ends_at, limit=None):
+        for row in duty_by_heading.build(
+            repos, since=window.starts_at, until=window.ends_at, limit=None
+        ).rows:
             bucket = totals.setdefault(row.heading_code, [0] * len(windows))
             bucket[windows.index(window)] += row.duty.cents
             if row.description:

@@ -125,6 +125,20 @@ class LicencesRepo:
         )
         return Licence.from_row(row) if row is not None else None
 
+    def covers_open(self, licence: Licence) -> bool:
+        """The reference, trader and heading together identify the permit."""
+        return (
+            self.session.query_one(
+                """
+            SELECT 1 FROM declaration_lines l JOIN declarations d ON d.id=l.declaration_id
+            WHERE d.trader_id=? AND l.heading_id=? AND l.licence_ref=?
+              AND d.state NOT IN ('released','void') LIMIT 1
+        """,
+                (licence.trader_id, licence.heading_id, licence.reference),
+            )
+            is not None
+        )
+
     def valid_for(self, trader_id: str, heading_id: str, on_day: date) -> Licence | None:
         """A licence covering a heading on a day, if the trader holds one."""
         row = self.session.query_one(

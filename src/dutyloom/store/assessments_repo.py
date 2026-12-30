@@ -20,9 +20,15 @@ from dutyloom.spec.assessments import (
     AssessmentLine,
     AssessmentTotals,
 )
-from dutyloom.spec.common import int_of, text_of
+from dutyloom.spec.common import text_of
 from dutyloom.spec.enums import AssessmentState
-from dutyloom.store.assessment_totals import ALLOCATIONS, IN_FORCE, AssessmentTotalsQueries, charge_window
+from dutyloom.store.assessment_totals import (
+    ALLOCATIONS,
+    IN_FORCE,
+    SAME_PRINCIPAL,
+    AssessmentTotalsQueries,
+    charge_window,
+)
 from dutyloom.store.db import Session
 from dutyloom.store.sql import limit_tail, require_window
 
@@ -67,16 +73,6 @@ REMAINING_CENTS = """
      - COALESCE((SELECT SUM(wo.amount_cents - wo.recovered_cents) FROM write_offs wo
                   WHERE wo.assessment_id = a.id AND wo.restored_at IS NULL), 0))
 """
-
-
-@dataclass(frozen=True)
-class HeadingDuty:
-    """What one heading was charged between two instants, and on how many declarations."""
-
-    heading: str
-    duty: Money
-    lines: int
-    declarations: int
 
 
 class AssessmentsRepo(AssessmentTotalsQueries):
@@ -167,6 +163,15 @@ class AssessmentsRepo(AssessmentTotalsQueries):
         if row is None:
             raise DutyloomError(ErrorCode.NOT_FOUND, "assessment not found", details={"id": assessment_id})
         return Assessment.from_row(row)
+
+    def same_principal_ids(self, assessment_id: str) -> list[str]:
+        """Versions covered by a decision on this unchanged charge, oldest first."""
+        rows = self.session.query(SAME_PRINCIPAL, (assessment_id,))
+        return [text_of(row, "id") for row in rows]
+
+    def latest_unchanged(self, assessment_id: str) -> Assessment:
+        versions = self.same_principal_ids(assessment_id)
+        return self.get(versions[-1] if versions else assessment_id)
 
     def current_for_declaration(self, declaration_id: str) -> Assessment | None:
         row = self.session.query_one(
@@ -359,53 +364,6 @@ class AssessmentsRepo(AssessmentTotalsQueries):
             )
         return max(0, int(rows[0]["remaining"]))
 
-    def duty_by_heading_in_window(
-        self, *, start: datetime, end: datetime, trader_id: str | None = None
-    ) -> list[HeadingDuty]:
-        """What each heading was charged between two instants, the biggest charge first.
-
-        The day book answers "what did the day cost the trader"; this answers "which heading cost it",
-        which is the question a broker asks when a lodgement came out higher than the quote. Only
-        current assessments count: a superseded version was replaced by the charge that stands.
-        """
-        require_window(start, end)
-        clauses, params = charge_window(start, end)
-        rows = self.session.query(
-            f"""
-            SELECT al.heading_code        AS heading,
-                   SUM(al.duty_cents)     AS duty_cents,
-                   COUNT(*)               AS lines,
-                   COUNT(DISTINCT a.declaration_id) AS declarations
-              FROM assessment_lines al
-              JOIN assessments a ON a.id = al.assessment_id
-              JOIN declarations d ON d.id = a.declaration_id
-             WHERE {" AND ".join(clauses)}
-               AND (? IS NULL OR d.trader_id = ?)
-             GROUP BY al.heading_code
-             ORDER BY duty_cents DESC, heading
-            """,
-            (*params, trader_id, trader_id),
-        )
-        return [
-            HeadingDuty(
-                heading=text_of(row, "heading"),
-                duty=Money(int_of(row, "duty_cents")),
-                lines=int_of(row, "lines"),
-                declarations=int_of(row, "declarations"),
-            )
-            for row in rows
-        ]
-
-    def created_in_window(
-        self,
-        *,
-        start: datetime,
-        end: datetime,
-        trader_id: str | None = None,
-    ) -> list[Assessment]:
-        """The same charges used by the month close."""
-        return self.finalised_in_window(start=start, end=end, trader_id=trader_id)
-
     def allocated_total(self, assessment_id: str) -> int:
         """Cents already allocated to this assessment by payments."""
         return self.session.count(
@@ -457,16 +415,24 @@ class AssessmentsRepo(AssessmentTotalsQueries):
                  WHERE entity = 'write_off' AND action = 'recover'
                    AND COALESCE(json_extract(payload, '$.received_at'), at) < stop
                  GROUP BY entity_id
+            ), later_trims AS (
+                SELECT entity_id,SUM(json_extract(payload,'$.trim_cents')) AS cents
+                FROM audit_events,cutoff WHERE entity='write_off' AND action='carry'
+                    AND json_extract(payload,'$.effective_at') >= stop
+                GROUP BY entity_id
             ), abandoned AS (
-                SELECT w.assessment_id, SUM(w.amount_cents - COALESCE(r.cents, 0)) AS cents
-                  FROM write_offs w LEFT JOIN recoveries r ON r.entity_id = w.id, cutoff
+                SELECT original.declaration_id,
+                    SUM(w.amount_cents + COALESCE(t.cents,0) - COALESCE(r.cents, 0)) AS cents
+                  FROM write_offs w JOIN assessments original ON original.id=w.assessment_id
+                  LEFT JOIN recoveries r ON r.entity_id = w.id
+                  LEFT JOIN later_trims t ON t.entity_id=w.id, cutoff
                  WHERE w.written_at < stop AND (w.restored_at IS NULL OR w.restored_at >= stop)
-                 GROUP BY w.assessment_id
+                 GROUP BY original.declaration_id
             )
             SELECT a.id, a.total_cents, COALESCE(p.cents, 0) + COALESCE(w.cents, 0) AS settled
               FROM assessments a JOIN declarations d ON d.id = a.declaration_id
               LEFT JOIN paid p ON p.charge = a.id
-              LEFT JOIN abandoned w ON w.assessment_id = a.id, cutoff
+              LEFT JOIN abandoned w ON w.declaration_id = a.declaration_id, cutoff
              WHERE {IN_FORCE} AND a.created_at < stop
                AND (? IS NULL OR d.trader_id = ?)
             """,

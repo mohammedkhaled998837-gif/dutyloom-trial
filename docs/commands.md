@@ -833,6 +833,9 @@ Exit: 0 copied; 2 the number is taken, the source is unknown, or the shipment is
 
 ### `dutyloom declaration add-line`
 
+Use two letters for `--origin`, also when editing a line or importing CSV.
+A dry run shows the proposed lines including the addition, then rolls back.
+
 Add a goods line to a draft.
 
 `--dry-run` adds the line and rolls it back.
@@ -878,6 +881,11 @@ was held, so one held while unpaid does not come back paid.
 Exit: 0 cleared; 2 the declaration is not on hold.
 
 ### `dutyloom declaration lodge`
+
+USD invoices use 1 without a rate record. Unconverted costs carry the invoice
+currency. For preferences, apply the program rate up to normal duty. The heading
+minimum applies only to normal duty. The same rule covers a quota remainder.
+Compound duty is reported under the calculation that supplied the amount.
 
 Assess a declaration and consume quota.
 
@@ -1266,6 +1274,9 @@ Exit: 0 paid out; 2 no reason, a non-positive amount, or more than is held.
 
 ### `dutyloom payment record`
 
+A second transfer with the same trader, amount, instant and reference is refused,
+including when the instant is written with a different offset.
+
 Record money and allocate it.
 
 `--dry-run` records the money and rolls it back, so nothing settles.
@@ -1441,14 +1452,11 @@ Exit: 0 closable; 1 something is still stopping the close; 2 unknown bond.
 
 ### `dutyloom bond expire`
 
-Expire every bond whose validity has passed, and list what it changed. Nothing in this tool
-runs on a timer: a lapsed bond still reads `active` until somebody sweeps it, and a bond
-that reads active is a bond a deferral is refused against at the worst moment. Run the
-sweep before a busy day and see exactly which facilities it retired.
+Record expired facilities. A bond is valid through the exact expiry
+instant. Lists, reports and commands already use that instant before a sweep.
+`--dry-run` previews the changes.
 
-`--dry-run` expires them and rolls it back.
-
-Exit: 0 swept; the report says how many were expired.
+Exit: 0 swept.
 
 ### `dutyloom bond list`
 
@@ -1495,20 +1503,18 @@ Exit: 0 created; 2 bond unusable.
 
 ### `dutyloom bond transit-close`
 
-Close a movement by its deadline. Once that instant passes, closing is refused
-even before the sweep records the lapse.
+Close on time, or supply the actual arrival instant after a deadline. For example,
+`dutyloom bond transit-close --transit ID --arrived-at 2026-04-13T09:00:00+02:00`.
+The offset is required. An arrival cannot precede departure or fall after today.
+The record retains the original deadline and arrival, with `late` true when arrival
+was after the deadline. `--dry-run` previews the outcome without closing.
 
-`--dry-run` closes it and rolls it back.
-
-Exit: 0 changed.
-
-A movement is closed once. A second close is refused rather than answered as success, because the
-movement it would change is already settled; and a movement that lapsed before it was closed is
-not closed by hand at all, because the lapse is the record the authority asks about and closing it
-would take the movement off the overdue list that exists to chase it.
-
+Exit: 0 changed; 2 missing actual arrival after lapse, invalid date or already closed.
 
 ### `dutyloom bond transit-extend`
+
+Once the deadline has passed, an extension is refused. Record an actual arrival
+with `bond transit-close --arrived-at`, including after a sweep.
 
 Push a bonded movement's deadline out when the authority grants an extension. A movement that runs
 past its deadline turns into a debt the bond answers for, and it does so silently - nothing in the
@@ -1518,24 +1524,22 @@ has no deadline to move. The old and new deadlines go on the movement's audit tr
 
 `--dry-run` pushes the deadline out and rolls it back.
 
-Exit: 0 changed; 2 closed movement, zero or negative days, or a blank reason.
+Exit: 0 changed; 2 closed or overdue movement, zero or negative days, or a blank reason.
 
 ### `dutyloom bond transit-overdue`
 
-The bonded movements past their deadline, with the declaration, the bond and the destination each
-one is carrying. A movement that misses its deadline is a bonded journey the authority will ask
-about, and it has to be findable before anybody asks: the open list is ordered by deadline, so an
-overdue one sits at the top but is not called out.
+List every movement past its deadline without a recorded arrival. A sweep records
+the lapse and keeps the movement on this list until the arrival is recorded.
 
-`count` and `overdue` carry the same number, and the rows are the movements themselves.
-
-Exit: 0 read, including when nothing is overdue.
+Exit: 0 read.
 
 ### `dutyloom bond transit-list`
 
-List open bonded movements.
+List all unresolved journeys, including swept movements. `overdue` uses the
+deadline instant, even on a day with zero days left.
 
 Exit: 0 answered.
+
 
 ### `dutyloom dispute open`
 
@@ -1871,13 +1875,14 @@ Exit: 0 read.
 
 ### `dutyloom report duty-by-heading`
 
-Duty and value by heading.
+Net duty and value by heading. A dated window includes the signed differences from corrections
+and subtracts voids. Declarations and lines count first lodgements.
 
 Exit: 0 answered.
 
 ### `dutyloom report duty-matrix`
 
-Duty per heading per month, biggest heading first, with each row's own trend - `up`, `down` or
+Net duty after corrections and voids per heading per month, biggest heading first, with each row's own trend - `up`, `down` or
 `flat` against the month before - and the column totals across the headings shown. The heading
 list is chosen by total duty across the whole window, so a heading that only appeared last
 month still makes the table if it mattered. A row with one month is `flat` by definition
@@ -1890,10 +1895,13 @@ Exit: 0 read.
 
 ### `dutyloom report revenue`
 
-Duty, tax and fees by month, using the assessment in force at each month end.
-A later void or amendment leaves earlier months unchanged.
+Read net revenue by month. `assessed` is first charges, `amendments` is the signed
+difference and `voids` is subtracted. `total` is their net, split into duty, tax and fees.
+For a $1,000 charge corrected to $800 the following month, the two totals are $1,000
+and -$200. Opening and closing include the cash movements for that period.
 
 Exit: 0 answered.
+
 
 ### `dutyloom report quota-utilization`
 
@@ -1951,6 +1959,13 @@ Exit: 0 read; 2 no such declaration, or a declaration with no current assessment
 
 ### `dutyloom report aging`
 
+Age runs from the oldest unpaid part of the debt. Increases start a new layer on
+their lodgement date, decreases reduce the newest layer first and payments cover
+the oldest first. Correcting text leaves the dates and amounts intact.
+Standing waivers and open disputes continue across consecutive versions with
+unchanged principal. A reduction followed by an increase starts a new layer,
+even if the new total matches an older version.
+
 Outstanding duty by age bucket. A declaration written off in full owes nothing and
 leaves the report: chasing a debt somebody decided to abandon is what a write-off
 exists to stop. `--include-abandoned` puts those rows back with nothing in the
@@ -1976,6 +1991,8 @@ Exit: 0 read; 2 an unknown trader.
 
 ### `dutyloom report duty-by-trader`
 
+First charges, signed amendment differences and voids follow the month-close rules.
+
 ```console
 $ dutyloom report duty-by-trader --since 2026-01-01T00:00:00Z
 ```
@@ -1999,7 +2016,7 @@ Exit: 0 read; 2 an instant that does not parse, or a limit below one.
 $ dutyloom report heading-trend --heading 8471.30 --months 12
 ```
 
-One tariff heading, month by month, ending at `--month` (default: this month) and running
+One tariff heading, net of corrections and voids, month by month, ending at `--month` (default: this month) and running
 `--months` back (default twelve). Each row carries the declarations, the lines, the customs
 value, the duty and the tax, plus `effective_rate_bp` - duty as basis points of the value that
 carried it, which is the number that shows a rate change rather than a volume change.
@@ -2052,13 +2069,13 @@ Exit: 0 read; the report reads even when nothing was lodged in the window.
 
 ### `dutyloom report duty-by-month`
 
-Charged, collected and still outstanding month by month, ending at `--month` (default: this
-month) and running `--months` back (default twelve), for one trader or the whole book. Each
-row shows charges and gross receipts in that month, with the balance on those charges
-at month end. `collected_share` is how much of the month's charge
-came in during the month.
+Read the last `--months` months (twelve by default) ending at `--month YYYY-MM`,
+optionally for one `--trader`. Each row follows the opening, first charges, signed
+amendments, voids and closing of `report month-close`. Collected is gross receipts.
+Outstanding includes debt carried forward. `collected_share` compares receipts to
+first charges, capped at 100%.
 
-Exit: 0 read; 2 a month that does not parse, a count below one, or an unknown trader.
+Exit: 0 read; 2 an invalid period or unknown trader.
 
 ### `dutyloom report duty-by-rule`
 
@@ -2650,9 +2667,13 @@ allocations to the same charge without naming one.
 
 ### `dutyloom payment reconcile`
 
+Use a positive bank amount for a receipt and a negative amount for its reversal.
+Zero is invalid. Each side pairs once on its own date. Rows for a reversed
+payment are labelled `returned`. A missing counterpart remains an exception.
+
 Match a bank statement CSV (`value_date`, `amount`, optional `reference`) against
 the payments recorded for one trader. Each line is reported as `matched`,
-`probable`, `amount_mismatch`, `ambiguous`, `unmatched_statement`, or - for a
+`returned`, `probable`, `amount_mismatch`, `ambiguous`, `unmatched_statement`, or - for a
 payment the bank never showed - `unrecorded_payment`. Nothing is written.
 
 Exit: 0 every line paired; 1 exceptions remain; 2 unknown trader, unreadable
@@ -2810,15 +2831,26 @@ Exit: 0 answered; 2 unknown shipment.
 
 ### `dutyloom report month-close`
 
-Close one month (`--month YYYY-MM`, optionally `--trader`): duty assessed, money collected,
-payments returned, and what is still owed at the end of the month, plus `written_off` and
-`recovered` - what the month gave up on and what came back for older debts. A close that
-leaves them out reads as a month where nothing was decided.
+Read the month with `--month YYYY-MM` and optionally `--trader CODE`. The desk's
+first midnight starts the month. The next month's midnight belongs to the next month.
 
-A receipt counts in the month it arrived. A return counts in the month it was reversed.
-A superseded assessment is never counted twice.
+`opening` carries the prior closing balance. `assessed` counts first versions only.
+`amendments` adds each replacement less its predecessor on the replacement's
+lodgement date. `voids` is the positive amount to subtract on cancellation.
+A correction keeps existing payments and carries write-offs up to the remaining
+unpaid duty. Any excess write-off is restored on the correction date. A void restores
+the outstanding write-off before subtracting the charge.
+A correction from $1,000 to $800 adds -$200, even if the original charge was in
+another month. A later void subtracts $800. Neither rewrites the earlier month.
+
+To reconcile, add assessments and signed amendments to opening. Subtract voids,
+gross collections and write-offs. Add reversals, paid refunds, credit refunds,
+restorations and recoveries. Subtract funded drawback awards. The result is
+`closing`, outstanding duty less credit. The movement names and amounts come from
+`report trial-balance`. A receipt and its reversal belong to their own dates.
 
 Exit: 0 answered; 2 a malformed month or unknown trader.
+
 
 ### `dutyloom report compliance-pack`
 
@@ -3074,6 +3106,9 @@ what has come back, what was refused and what was asked for. The `reasons`, `ref
 Exit: 0 read.
 
 ### `dutyloom report trial-balance`
+
+Opening includes every movement before the window. The charges line includes
+only first versions. Add signed amendments and subtract voids as in `report month-close`.
 
 One page for the end of a period: how much was charged, how much came in, how much went
 back out as refunds and credit, how much was abandoned, and the position at the end.
@@ -3453,6 +3488,9 @@ Exit: 0 read.
 
 ### `dutyloom report interest`
 
+Each unpaid layer has its own lodgement date and grace period. Compute simple
+interest in whole cents on each layer, rounding down, then add the results.
+
 What one month added to the late interest on each unpaid balance: `interest_in_month` is the
 interest at the month's end less the interest at its start, with `interest_to_date` beside it
 and the balance it was computed on. Waived and disputed balances are listed with nothing
@@ -3495,6 +3533,10 @@ Exit: 0 answered.
 
 ### `dutyloom report digest`
 
+`charged` includes first versions. `amendments` counts replacements and
+`amendments_delta` gives their signed difference. Subtract `void_charge` for the
+`voids` cancellations. Opening and closing agree with the trial balance.
+
 ```console
 $ dutyloom report digest --month 2026-03
 ```
@@ -3534,11 +3576,15 @@ collected, what came back, what was abandoned, and what is still owed from that 
 is cut in the operator's timezone, so a receipt taken at 00:10 belongs to the day the desk worked. The
 answer says which calendar it used.
 
+Only first lodgements enter assessed and the heading breakdown. Signed amendments and voids
+have their own columns in the day and week books and exports. Opening and closing cover the
+whole account. Outstanding follows the new charges of each day.
+
 The answer also folds the duty by heading - which line cost what - because a lodgement that came out
 higher than the quote is nearly always one heading. It lists the quotas the day drew on, heading by heading, with the room each gave up: that
 is the figure that says the free window is closing.
 
-`--by-trader` folds the same six figures per trader, largest exposure first, so the question "who do I
+`--by-trader` folds the same figures per trader, largest exposure first, so the question "who do I
 chase" is one line per account rather than one per declaration.
 
 Exit: 0 answered.
@@ -3553,6 +3599,9 @@ largest exposure first, which is the "who did the week" reading of the same run.
 Exit: 0 answered.
 
 ### `dutyloom report cash`
+
+`has_returns` is true when any payment was returned or any refund was paid.
+It replaces the former `balanced` field. It says nothing about reconciliation.
 
 What crossed the bank in one month: receipts, returned payments, refunds paid out,
 what is still owed at the end, and the net that actually stayed. The three
@@ -3628,13 +3677,9 @@ Exit: 0 read.
 
 ### `dutyloom report transit`
 
-Every bonded movement still open, the one closest to breaking first, with the declaration, the
-bond behind it, the destination, the deadline and the days left. `status` is `overdue` once the
-deadline has passed, `closing` inside `--closing-days` (default 7) and `open` otherwise. Only
-open movements appear: a closed one has been discharged and an expired one is a debt now, not
-a journey.
-
-Options: `--closing-days N` sets the warning window.
+Read unresolved journeys in deadline order. An overdue movement stays on this
+report through a sweep. The exact deadline determines `overdue`. The warning
+window for `closing` is `--closing-days` (seven by default).
 
 Exit: 0 read.
 
@@ -3680,6 +3725,10 @@ Options: `--trader CODE` narrows to one trader, `--expiring-days N` sets the war
 Exit: 0 read.
 
 ### `dutyloom report actions`
+
+Transits due within seven desk days are due soon. A transit past its deadline
+blocks until its outcome is recorded. An expired bond with drawings or unresolved
+transits and an expired licence named on an open declaration also block.
 
 Everything waiting on a person: expiring licences and bonds, overdue instalments, open
 refunds, held declarations, stale work, `credit_beside_abandoned_debt` - money

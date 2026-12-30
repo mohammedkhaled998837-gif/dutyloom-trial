@@ -84,8 +84,8 @@ def status_of(days_left: int, *, closing_days: int = CLOSING_DAYS) -> str:
 def build(repos: Repos, *, closing_days: int = CLOSING_DAYS) -> TransitReport:
     """Every open bonded movement, the one closest to breaking first.
 
-    Only open movements appear: a closed one has been discharged and an expired one is a debt
-    now, not a journey. Days left count calendar dates in the desk zone. A deadline today
+    Every movement without an outcome stays visible, including after a sweep.
+    Days left count calendar dates in the desk zone. A deadline today
     reads zero both before and after it passes. The instant decides when it becomes overdue.
     """
     now = repos.session.clock.now()

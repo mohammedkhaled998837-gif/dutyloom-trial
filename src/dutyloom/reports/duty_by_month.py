@@ -5,9 +5,8 @@ with the position behind it. Neither shows the shape of a year: whether the duty
 charged is growing, whether the collecting is keeping up with it, and which months left
 something behind.
 
-Each row is read from the same rules as every other report - the charge is the assessment
-total, the collection is the payments that stayed, the outstanding is the balance rule - so
-a month here cannot disagree with its own close.
+The trial balance supplies each month. Assessments count first versions, amendment
+differences and cancellations have their own dates, and collections are gross receipts.
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ from typing import Any
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.periods import require_trend_months
+from dutyloom.reports import trial_balance
 from dutyloom.reports.month_close import MonthWindow
 
 
@@ -31,6 +31,7 @@ class DutyMonth:
     collected: Money
     outstanding: Money
     declarations: int
+    book: trial_balance.TrialBalance
 
     @property
     def collected_share(self) -> int:
@@ -43,6 +44,7 @@ class DutyMonth:
         payload = self.window.to_dict()
         payload.update(
             {
+                **self.book.figures(),
                 "assessed": self.assessed.format(symbol="$"),
                 "collected": self.collected.format(symbol="$"),
                 "outstanding": self.outstanding.format(symbol="$"),
@@ -81,23 +83,14 @@ def _shift(window: MonthWindow, back: int) -> MonthWindow:
 
 
 def _month(repos: Repos, window: MonthWindow, trader_id: str | None) -> DutyMonth:
-    assessments = repos.assessments.finalised_in_window(
-        start=window.starts_at, end=window.ends_at, trader_id=trader_id
-    )
-    payments = repos.billing.payments_in_window(
-        start=window.starts_at, end=window.ends_at, trader_id=trader_id
-    )
-    outstanding = Money.zero()
-    balances = repos.assessments.balances_before(window.ends_at, trader_id)
-    for assessment in assessments:
-        due = balances.get(assessment.id, Money.zero())
-        outstanding = Money(outstanding.cents + due.cents)
+    book = trial_balance.build(repos, since=window.starts_at, until=window.ends_at, trader_id=trader_id)
     return DutyMonth(
         window=window,
-        assessed=Money(sum(assessment.total.cents for assessment in assessments)),
-        collected=Money(sum(payment.amount.cents for payment in payments)),
-        outstanding=outstanding,
-        declarations=len(assessments),
+        assessed=book.movement("charges").total,
+        collected=book.movement("receipts").total,
+        outstanding=book.outstanding,
+        declarations=book.movement("charges").count,
+        book=book,
     )
 
 

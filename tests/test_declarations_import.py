@@ -43,7 +43,8 @@ class TestImport:
         payload = _json(cli("declaration", "summary", "DECL-1"))
         assert payload["state"] == "draft"
         shown = _json(cli("declaration", "show", "--declaration", "DECL-1"))
-        assert "$100.50" in str(shown)
+        assert shown["rows"][0]["freight"] == "EUR 100.50"
+        assert shown["rows"][0]["insurance"] == "EUR 20.00"
 
     def test_a_dry_run_writes_nothing(
         self, cli: Callable[..., CliResult], seeded: dict[str, str], tmp_path: Path

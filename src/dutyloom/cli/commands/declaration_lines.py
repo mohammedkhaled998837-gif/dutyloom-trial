@@ -14,6 +14,7 @@ from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
 from dutyloom.quantity import Quantity
 from dutyloom.rates import parse_rate_micro
+from dutyloom.spec.declarations import DeclarationLine
 
 
 def register_lines(group: click.Group) -> None:
@@ -63,10 +64,9 @@ def declaration_add_line(
             program = repos.programs.require_by_code(require_code(program_code, field="program code"))
             program_id = program.id
         service = DeclarationService(repos)
-        updated = plan_or_apply(
-            repos,
-            dry_run,
-            lambda: service.add_line(
+
+        def add_and_read() -> list[DeclarationLine]:
+            service.add_line(
                 declaration.id,
                 heading_id=heading.id,
                 description=description,
@@ -76,14 +76,15 @@ def declaration_add_line(
                 preference_program_id=program_id,
                 certificate_ref=certificate_ref,
                 licence_ref=licence_ref,
-            ),
-        )
-        lines = repos.declarations.lines(updated.id)
+            )
+            return repos.declarations.lines(declaration.id)
+
+        lines = plan_or_apply(repos, dry_run, add_and_read)
     return emit_payload(
         ctx,
         {
             "rows": [line.to_dict() for line in lines],
-            "declaration": updated.number,
+            "declaration": declaration.number,
             "lines": len(lines),
         },
         title="declaration lines",

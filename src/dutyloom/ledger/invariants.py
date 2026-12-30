@@ -148,12 +148,17 @@ CHECKS: tuple[tuple[str, str], ...] = (
         "write_off_within_the_balance",
         """
         SELECT wo.assessment_id AS entity,
-               'written off ' || SUM(wo.amount_cents) || ' of '
+               'written off ' || SUM(wo.amount_cents - wo.recovered_cents) || ' of '
                || MAX(a.total_cents) AS detail
           FROM write_offs wo
           JOIN assessments a ON a.id = wo.assessment_id
+         WHERE wo.restored_at IS NULL
          GROUP BY wo.assessment_id
-        HAVING SUM(wo.amount_cents) > MAX(a.total_cents)
+        HAVING MIN(wo.amount_cents - wo.recovered_cents) < 0
+            OR SUM(wo.amount_cents - wo.recovered_cents) + COALESCE((
+                SELECT SUM(pa.amount_cents) FROM payment_allocations pa
+                 WHERE pa.assessment_id = wo.assessment_id
+            ), 0) > MAX(a.total_cents)
         """,
     ),
     (

@@ -53,6 +53,8 @@ class FxRepo:
     ) -> FxRate:
         require_positive_rate(rate_micro)
         code = require_currency(currency)
+        if code == "USD" and rate_micro != RATE_SCALE:
+            raise DutyloomError(ErrorCode.INVALID_INPUT, "USD is the base currency and its rate is always 1")
         rate_id = self.session.ids.new(EntityPrefix.FX_RATE)
         self.session.execute(
             """
@@ -84,6 +86,8 @@ class FxRepo:
             """,
             (code, format_instant(at)),
         )
+        if code == "USD" and (row is None or int(row["rate_micro"]) != RATE_SCALE):
+            return FxRate("USD", code, RATE_SCALE, at, "base currency")
         if row is None:
             raise DutyloomError(
                 ErrorCode.FX_RATE_MISSING,

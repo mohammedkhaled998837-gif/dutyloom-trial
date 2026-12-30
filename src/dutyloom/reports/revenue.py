@@ -5,8 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from dutyloom.clock import month_key
 from dutyloom.domain.context import Repos
+from dutyloom.domain.trader_statement import account_entries, charge_changes
 from dutyloom.money import Money
+from dutyloom.reports import trial_balance
+from dutyloom.reports.month_close import MonthWindow
+from dutyloom.store.traders_repo import TraderFilter
 
 
 @dataclass(frozen=True)
@@ -19,15 +24,22 @@ class MonthRevenue:
     duty: Money
     tax: Money
     fees: Money
+    book: trial_balance.TrialBalance
 
     @property
     def total(self) -> Money:
         # What the month charged: the value of the goods is reported beside it, not
         # added to it.
-        return self.duty + self.tax + self.fees
+        return (
+            self.book.movement("charges").total
+            + self.book.movement("amendments").total
+            - self.book.movement("voids").total
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **self.book.figures(),
+            "assessed": self.book.figures()["charges"],
             "month": self.month,
             "declarations": self.declarations,
             "customs_value": self.customs_value.format(symbol="$"),
@@ -49,17 +61,35 @@ class RevenueReport:
 
 
 def build(repos: Repos, *, limit: int | None = None) -> RevenueReport:
-    """Revenue by month, newest first, from the store's own count."""
-    return RevenueReport(
-        rows=tuple(
+    """Net components of the same dated changes as the trial balance."""
+    tz = repos.session.timezone
+    stop = repos.session.tomorrow()
+    parts: dict[str, list[int]] = {}
+    for trader in repos.traders.all(TraderFilter(limit=None)):
+        for at, _, _, _ in account_entries(repos, trader.id, until=stop):
+            parts.setdefault(month_key(at, tz), [0] * 4)
+        for at, _, _, old, new in charge_changes(repos, trader.id, stop):
+            amounts = parts[month_key(at, tz)]
+            for version, sign in ((old, -1), (new, 1)):
+                if version:
+                    for i, value in enumerate(
+                        (version.customs_value, version.duty, version.tax, version.fees)
+                    ):
+                        amounts[i] += sign * value.cents
+    rows = []
+    for label in sorted(parts, reverse=True)[:limit]:
+        window = MonthWindow.parse(label, tz=tz)
+        book = trial_balance.build(repos, since=window.starts_at, until=window.ends_at)
+        value, duty, tax, fees = parts[label]
+        rows.append(
             MonthRevenue(
-                month=totals.month,
-                declarations=totals.declarations,
-                customs_value=totals.customs_value,
-                duty=totals.duty,
-                tax=totals.tax,
-                fees=totals.fees,
+                label,
+                book.movement("charges").count,
+                Money(value),
+                Money(duty),
+                Money(tax),
+                Money(fees),
+                book,
             )
-            for totals in repos.assessments.monthly_totals(limit=limit)
         )
-    )
+    return RevenueReport(rows=tuple(rows))

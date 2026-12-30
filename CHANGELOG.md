@@ -7,6 +7,21 @@ the project uses semantic versioning.
 
 ### Fixed
 
+- Monthly reports carry closing balances forward and separate first assessments, signed
+  corrections and voids using the trial balance's dated movements. Day and week books,
+  heading trends and first-lodgement counts follow the same dates.
+- Corrections keep applicable write-offs and restore any excess without changing earlier months.
+- Corrections preserve the age and interest of outstanding principal. Payments cover
+  the oldest amounts first and reductions remove the newest amounts first. Text changes
+  preserve standing waivers and open disputes.
+- Swept transits remain actionable. Record actual arrival with `bond transit-close --arrived-at`.
+  Expired cover on unresolved work blocks, and bond lists follow the exact expiry instant.
+- Preference rates avoid the normal minimum. Compound duty records the winning calculation.
+- Entry and import check two-letter origins. Adding a line in preview shows the proposed line.
+- Reconciliation reads negative returns, duplicate transfers are refused, and cash reports
+  use `has_returns` in place of `balanced`.
+- USD needs no exchange-rate entry. Invoice costs display their own currency.
+
 - Money given back to a trader can no longer be refunded a second time or settle another charge.
 - A movement at midnight on the first of a month belongs to that month only, in every report, and
   the days on which Cairo's clock changes are read as the 23 or 25 hours they have.

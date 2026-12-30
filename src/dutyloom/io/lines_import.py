@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dutyloom.domain.context import Repos
 from dutyloom.domain.declarations import DeclarationService
-from dutyloom.domain.validation import require_code, require_description
+from dutyloom.domain.validation import require_code, require_country, require_description
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.io.csv_io import CsvRow, read_rows
 from dutyloom.money import Money
@@ -69,7 +69,7 @@ def parse_line(repos: Repos, row: CsvRow) -> dict[str, object]:
         "description": require_description(row.require("description")),
         "quantity": Quantity.parse(row.require("quantity")),
         "unit_price": Money.parse(row.require("unit_price")),
-        "origin_country": require_code(row.require("origin"), field="origin country"),
+        "origin_country": require_country(row.require("origin"), field="origin country"),
         "preference_program_id": _program_id(repos, row),
         "certificate_ref": row.optional("certificate"),
         "licence_ref": row.optional("licence"),
@@ -89,8 +89,8 @@ def import_lines(repos: Repos, declaration_id: str, path: Path) -> LinesImport:
             raise DutyloomError(ErrorCode.IMPORT_ROW_INVALID, "no exported lines match this declaration")
     imported: list[DeclarationLine] = []
     for row in rows:
-        values = parse_line(repos, row)
         try:
+            values = parse_line(repos, row)
             service.add_line(
                 declaration.id,
                 heading_id=str(values["heading_id"]),

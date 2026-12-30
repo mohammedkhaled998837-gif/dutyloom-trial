@@ -63,7 +63,7 @@ class TestLines:
         assert payload["assessed"] is False
         row = payload["rows"][0]
         assert row["duty"] is None
-        assert row["extended_value"] == "$500.00"
+        assert row["extended_value"] == "EUR 500.00"
 
     def test_the_declared_facts_travel_with_the_charge(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
@@ -71,7 +71,7 @@ class TestLines:
         row = _json(cli("declaration", "lines", "DECL-1"))["rows"][0]
         assert row["quantity"] == "10"
         assert row["origin"] == "DE"
-        assert row["unit_price"] == "$900.00"
+        assert row["unit_price"] == "EUR 900.00"
 
     def test_an_unknown_declaration_is_refused(
         self, cli: Callable[..., CliResult], seeded: dict[str, str]

@@ -31,7 +31,7 @@ class TestFactories:
         number = make.declaration(freight="100", insurance="20")
         shown = cli("declaration", "show", "--declaration", number).payload["rows"][0]
         assert shown["currency"] == "EUR"
-        assert shown["freight"] == "$100.00"
+        assert shown["freight"] == "EUR 100.00"
 
     def test_a_line_lands_on_the_declaration(self, make: Factories, cli: Callable[..., CliResult]) -> None:
         number = make.declaration()

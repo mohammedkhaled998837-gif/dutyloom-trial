@@ -17,6 +17,7 @@ from dutyloom.domain.duty import (
     DutyOutcome,
     PreferenceDecision,
     QuotaDecision,
+    can_reduce,
     compute,
     quota_lowers_the_charge,
 )
@@ -315,7 +316,7 @@ class AssessmentBuilder:
             return f"origin {origin} is outside {code}"
         if program.requires_certificate and not (certificate_ref or "").strip():
             return f"program {code} needs a certificate reference"
-        if program.reduced_rate.basis_points >= heading.ad_valorem_rate.basis_points:
+        if not can_reduce(heading, program.reduced_rate):
             return f"program {code} does not reduce the rate for this heading"
         return None
 

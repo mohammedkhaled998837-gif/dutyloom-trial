@@ -15,7 +15,7 @@ from typing import Any
 from dutyloom.clock import day_of, elapsed_days
 from dutyloom.domain.context import Repos
 from dutyloom.ledger import balance_for
-from dutyloom.ledger.balances import interest_for, outstanding_cents
+from dutyloom.ledger.balances import interest_for, oldest_unpaid, outstanding_cents
 from dutyloom.money import Money
 
 BUCKETS: tuple[tuple[str, int, int | None], ...] = (
@@ -163,10 +163,10 @@ def build(
     for assessment in assessments:
         declaration = repos.declarations.get(assessment.declaration_id)
         trader = repos.traders.get(declaration.trader_id)
-        lodged = declaration.lodged_at or declaration.created_at
         balance = balance_for(repos, assessment)
         if balance.outstanding.cents == 0 and not include_abandoned:
             continue
+        lodged = oldest_unpaid(repos, assessment, balance.outstanding)
         age_days = elapsed_days(lodged, now, repos.session.timezone)
         if age_days < max(0, min_days):
             continue
@@ -185,7 +185,6 @@ def build(
                 interest=interest_for(
                     repos,
                     assessment,
-                    due_on=day_of(lodged, repos.session.timezone),
                     as_of=day_of(now, repos.session.timezone),
                 ),
                 waived=repos.waivers.active_for(assessment.id) is not None,

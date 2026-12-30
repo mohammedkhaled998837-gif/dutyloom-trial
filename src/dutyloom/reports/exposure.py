@@ -16,7 +16,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from dutyloom.clock import day_of
 from dutyloom.domain.context import Repos
 from dutyloom.ledger import balance_for
 from dutyloom.ledger.balances import interest_for
@@ -106,11 +105,9 @@ def _outstanding(repos: Repos, trader_id: str) -> tuple[Money, int, Money, int]:
         if due.cents > 0:
             total = Money(total.cents + due.cents)
             count += 1
-            declaration = repos.declarations.get(assessment.declaration_id)
-            due_on = day_of(declaration.lodged_at or declaration.created_at, repos.session.timezone)
             if repos.waivers.active_for(assessment.id) is not None:
                 waived += 1
-            interest = interest + interest_for(repos, assessment, due_on=due_on)
+            interest = interest + interest_for(repos, assessment)
     return total, count, interest, waived
 
 
