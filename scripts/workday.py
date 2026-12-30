@@ -283,7 +283,7 @@ def the_day(day: Day) -> None:
         "--reason",
         "overpayment returned",
         "--received-at",
-        "2026-03-25T09:00:00Z",
+        "2026-03-18T09:00:00Z",
     )
     day.equal(
         "handing it back ends the debt instead of doubling it",

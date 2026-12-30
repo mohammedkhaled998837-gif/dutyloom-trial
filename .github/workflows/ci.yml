@@ -20,8 +20,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           fetch-depth: 0
-      - name: Name the commit before this one as the previous release
-        run: git tag v0.7.583 HEAD~1
       - name: Install uv
         uses: astral-sh/setup-uv@887a942a15af3a7626099df99e897a18d9e5ab3a  # v5.1.0
         with:
@@ -60,7 +58,7 @@ jobs:
         # healthcheck and a scraper consume, so a regression in either fails CI
         # rather than surfacing only in production.
         run: |
-          uv run dutyloom --db /tmp/smoke.db data health > /tmp/health.json
+          uv run dutyloom --db /tmp/smoke.db --format json data health > /tmp/health.json
           python -c "import json,sys; report=json.load(open('/tmp/health.json')); sys.exit(0 if report.get('healthy') else 1)"
           uv run dutyloom --db /tmp/smoke.db data metrics --output prometheus | grep -q '^# TYPE dutyloom_'
       - name: A day of work, and a book bigger than any page
@@ -94,8 +92,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           fetch-depth: 0
-      - name: Name the commit before this one as the previous release
-        run: git tag v0.7.583 HEAD~1
       - name: Install uv
         uses: astral-sh/setup-uv@887a942a15af3a7626099df99e897a18d9e5ab3a  # v5.1.0
       - name: Install from the lockfile
