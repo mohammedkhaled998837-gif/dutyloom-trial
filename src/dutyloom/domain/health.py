@@ -36,6 +36,9 @@ class HealthReport:
     """The result of every check, plus the rollup an alert rule reads."""
 
     findings: list[HealthFinding] = field(default_factory=list)
+    schema_version: int = 0
+    open_declarations: int | None = None
+    expiring_bonds: int | None = None
 
     @property
     def healthy(self) -> bool:
@@ -73,11 +76,12 @@ def check(store: Store, *, now: datetime | None = None) -> HealthReport:
         report.add("schema", "error", "the schema has never been migrated")
         report.add("tables", "error", "the data checks cannot run without the schema")
         return report
-    if max(applied) != expected:
+    report.schema_version = max(applied)
+    if report.schema_version != expected:
         report.add(
             "schema",
             "warning",
-            f"schema is at version {max(applied)} of {expected}; a migration is pending",
+            f"schema is at version {report.schema_version} of {expected}; a migration is pending",
         )
     else:
         report.add("schema", "ok", f"schema is at version {expected}")
@@ -106,19 +110,19 @@ def check(store: Store, *, now: datetime | None = None) -> HealthReport:
         last_at = str(latest["at"]) if latest is not None else ""
         report.add("backup", "ok", f"last backup recorded at {last_at}")
 
-    open_declarations = session.count(
+    report.open_declarations = session.count(
         "SELECT COUNT(*) FROM declarations WHERE state IN ('lodged', 'assessed', 'paid')"
     )
-    report.add("workload", "ok", f"{open_declarations} declaration(s) still open")
+    report.add("workload", "ok", f"{report.open_declarations} declaration(s) still open")
 
     _check_write_offs(session, report)
 
-    expiring = session.count(
+    report.expiring_bonds = session.count(
         "SELECT COUNT(*) FROM bonds WHERE state = 'active' AND valid_until <= ?",
         (_format(moment + timedelta(days=BOND_WARNING_DAYS)),),
     )
-    if expiring:
-        report.add("bonds", "warning", f"{expiring} bond(s) expire within a week")
+    if report.expiring_bonds:
+        report.add("bonds", "warning", f"{report.expiring_bonds} bond(s) expire within a week")
     else:
         report.add("bonds", "ok", "no bond expires within a week")
     return report

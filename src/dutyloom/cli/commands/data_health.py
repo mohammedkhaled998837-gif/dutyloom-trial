@@ -15,7 +15,8 @@ from dutyloom.cli.common import app_of, emit_payload
 from dutyloom.domain import health
 from dutyloom.errors import ExitCode
 from dutyloom.ledger import invariants
-from dutyloom.metrics import METRICS
+from dutyloom.metrics import METRICS, health_exposition
+from dutyloom.store.db import Store
 
 
 def register_data_health(group: click.Group) -> None:
@@ -75,10 +76,14 @@ def register_data_health(group: click.Group) -> None:
     )
     @click.pass_context
     def data_metrics(ctx: click.Context, render_as: str) -> int:
-        """Show the process counters, or render them for a Prometheus scrape."""
+        """Show process counters or scrape database health and counters for Prometheus."""
         if render_as == "prometheus":
-            text = METRICS.exposition()
-            if app_of(ctx).settings.output_format == "json":
+            app = app_of(ctx)
+            with Store(
+                app.settings.db_path, clock=app.clock, timezone=app.settings.tz(), read_only=True
+            ) as store:
+                text = health_exposition(health.check(store)) + METRICS.exposition()
+            if app.settings.output_format == "json":
                 click.echo(json.dumps({"exposition": text}))
             else:
                 click.echo(text, nl=False)

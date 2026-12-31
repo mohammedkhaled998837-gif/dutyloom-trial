@@ -3871,10 +3871,14 @@ Exit: 0 every identity holds; 1 a violation was found.
 
 ### `dutyloom data metrics`
 
-Print the process counters as JSON, or render them in the Prometheus text format
-with `--output prometheus` for a scraper.
+Show counters recorded in the current process. Use `--output prometheus` to
+read the selected database without migrating it. The scrape lists overall health,
+each health check, the applied schema version, open declarations and expiring
+bonds before any process counters. See the [runbook](runbook.md#scraping-database-health)
+for the gauge definitions.
 
 Exit: 0 answered.
+
 ### `dutyloom report certificate-register`
 
 Every preference certificate the lodged book has claimed on, with the programs it was used

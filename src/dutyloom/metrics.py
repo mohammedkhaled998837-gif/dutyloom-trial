@@ -1,10 +1,7 @@
-"""In-process counters for the work the tool does.
+"""Database health gauges and process-local command counters.
 
-There is no metrics server here and there is not meant to be one: the counters
-are a small, dependency-free registry that the CLI updates as it runs, and the
-health check exposes the snapshot. That is enough to answer "how many
-declarations were lodged today, how much duty was assessed, how often did a
-command fail" from a single process, and it costs no operational surface.
+Each Prometheus scrape reads the selected ledger. Counters describe only work
+observed in this Python process and disappear when it exits.
 """
 
 from __future__ import annotations
@@ -12,7 +9,10 @@ from __future__ import annotations
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from dutyloom.domain.health import HealthReport
 
 
 @dataclass
@@ -49,12 +49,7 @@ class Metrics:
             return sum(value for (key, _), value in self._counters.items() if key == name)
 
     def exposition(self, *, prefix: str = "dutyloom") -> str:
-        """Render the counters in the Prometheus text exposition format.
-
-        A sidecar or a cron job can scrape this from `dutyloom data metrics
-        --format prometheus`, which is what lets an operator graph a shared
-        deployment without this package running an HTTP server of its own.
-        """
+        """Render only the counters observed by this registry."""
         lines: list[str] = []
         declared: set[str] = set()
         for name, labels, value in (
@@ -84,6 +79,30 @@ def _metric_name(prefix: str, name: str) -> str:
 
 def _escape_label(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def health_exposition(report: HealthReport) -> str:
+    """Render one sample per health finding without exposing free-text details."""
+    lines = [
+        "# TYPE dutyloom_healthy gauge",
+        f"dutyloom_healthy {int(report.healthy)}",
+        "# TYPE dutyloom_health_check_ok gauge",
+    ]
+    for finding in report.findings:
+        check = _escape_label(finding.check)
+        severity = _escape_label(finding.severity)
+        lines.append(
+            f'dutyloom_health_check_ok{{check="{check}",severity="{severity}"}} '
+            f"{int(finding.severity == 'ok')}"
+        )
+    for name, value in (
+        ("schema_version", report.schema_version),
+        ("open_declarations", report.open_declarations),
+        ("expiring_bonds", report.expiring_bonds),
+    ):
+        if value is not None:
+            lines.extend((f"# TYPE dutyloom_{name} gauge", f"dutyloom_{name} {value}"))
+    return "\n".join(lines) + "\n"
 
 
 METRICS = Metrics()

@@ -7,6 +7,8 @@ the project uses semantic versioning.
 
 ### Fixed
 
+- `data metrics --output prometheus` now reports health, schema version and open
+  work from the selected database even when a fresh process has no counters.
 - Corrections retain the first lodgement's duty terms, tax, fees, exchange rate,
   preference and quota period. A changed heading or imported line uses its original
   schedule. Existing bills retain their amounts for text edits even when earlier

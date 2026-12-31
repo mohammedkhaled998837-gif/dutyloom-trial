@@ -72,22 +72,39 @@ a stable `code` to stderr.
 | `dutyloom data metrics --output prometheus` | a scraper (see below) and the CI smoke step, which fails if the exposition loses its `# TYPE` line |
 | the `command.started` / `command.finished` log lines | `docker logs`, or whatever collects stderr |
 
-Neither command is decoration: if the health check stops returning `healthy`,
-the container is restarted, and if the exposition stops parsing, CI fails.
+CI checks the JSON `healthy` flag and looks for a line beginning with
+`# TYPE dutyloom_` in the Prometheus output. The container health check reports
+status. Restart policy belongs to the deployment.
 
-### Scraping the counters
+### Scraping database health
 
-The CLI does not run an HTTP server. A sidecar or a cron job scrapes it:
+Point the job at an existing database and set `DUTYLOOM_ACTOR` for the account
+running it. A scrape reads one snapshot without applying migrations. It emits
+the following gauges even in a new process on an initialized, empty ledger.
 
-```yaml
-# crontab on the host that owns the database
-* * * * * dutyloom data metrics --output prometheus > /var/lib/node_exporter/textfile/dutyloom.prom
+| Gauge | Meaning |
+| --- | --- |
+| `dutyloom_healthy` | 1 when `data health` finds no errors, otherwise 0. Warnings alone leave this at 1. |
+| `dutyloom_health_check_ok` | One sample per finding, labelled by `check` and `severity`. Only `ok` scores 1. Warnings and errors score 0. |
+| `dutyloom_schema_version` | Highest applied migration, or 0 if none have run. |
+| `dutyloom_open_declarations` | Declarations in `lodged`, `assessed` or `paid` state. |
+| `dutyloom_expiring_bonds` | Active bonds valid until at most seven days from now, including those already past that date. |
+
+An unmigrated file has no workload tables, so the last two gauges are absent.
+Any command counters follow the gauges. Counters live only in the process that
+recorded them. A new cron invocation cannot count earlier commands.
+
+For the node exporter textfile collector, replace the example database path
+and publish the file only after the command succeeds.
+
+```cron
+DUTYLOOM_ACTOR=monitor
+DUTYLOOM_DB_PATH=/var/lib/dutyloom/ledger.db
+* * * * * cd /var/lib/node_exporter/textfile && dutyloom data metrics --output prometheus > dutyloom.prom.$$ && mv dutyloom.prom.$$ dutyloom.prom
 ```
 
-`node_exporter --collector.textfile.directory=/var/lib/node_exporter/textfile`
-picks the file up on its next scrape. The file is rewritten wholesale each run,
-so a counter that stops being emitted disappears instead of sticking at its last
-value.
+Run `node_exporter` with `--collector.textfile.directory=/var/lib/node_exporter/textfile`.
+If the job fails, the previous file remains in place. Monitor its age as well.
 
 ## The security scan
 

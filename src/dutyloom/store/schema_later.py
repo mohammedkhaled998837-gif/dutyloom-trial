@@ -303,11 +303,11 @@ def _history(table: str, columns: str, when: str = "") -> tuple[str, ...]:
     """Keep the initial schedule and each change, including changes made by imports."""
     fields = ", ".join(f"'{name}', NEW.{name}" for name in columns.split())
     insert = f"""
-        INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+        INSERT INTO pricing_terms (kind, subject, effective_from, terms)
         VALUES ('{table}', NEW.id, NEW.updated_at, json_object({fields}));
     """
     return (
-        f"""INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+        f"""INSERT INTO pricing_terms (kind, subject, effective_from, terms)
             SELECT '{table}', NEW.id, NULL, json_object({fields}) FROM {table} AS NEW""",
         f"CREATE TRIGGER {table}_initial AFTER INSERT ON {table} BEGIN {insert} END",
         f"CREATE TRIGGER {table}_change AFTER UPDATE ON {table} {when} BEGIN {insert} END",
@@ -323,7 +323,7 @@ MIGRATION_0027 = Migration(
             revision INTEGER PRIMARY KEY,
             kind TEXT NOT NULL,
             subject TEXT NOT NULL,
-            starts_at TEXT,
+            effective_from TEXT,
             terms TEXT NOT NULL
         )
         """,
@@ -347,7 +347,7 @@ MIGRATION_0027 = Migration(
             "OR (OLD.state = 'closed') <> (NEW.state = 'closed')",
         ),
         """
-        INSERT INTO pricing_terms (kind, subject, starts_at, terms)
+        INSERT INTO pricing_terms (kind, subject, effective_from, terms)
         SELECT 'settings', key, NULL, value FROM settings
          WHERE key IN ('assessment.tax_rate_bp', 'assessment.fee_per_line_cents')
         """,

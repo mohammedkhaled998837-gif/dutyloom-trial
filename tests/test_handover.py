@@ -9,9 +9,10 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+import click
 import pytest
 
 from dutyloom.cli.app import cli as root
@@ -142,13 +143,32 @@ def test_unlinked_returns_survive_reopening(
     current = migrations.MIGRATIONS
     monkeypatch.setattr(migrations, "MIGRATIONS", current[:25])
     seed(desk)
-    aid = lodge(desk)
-    first = pay(desk, 115)
-    second = pay(desk, 24, "2026-12-23T12:00:00Z", reference="BANK2")
+    draft(desk)
+    # Reproduce the stored version 25 bill and receipts without running today's
+    # assessment and allocation writers against the old schema.
+    first, second, cid = "bank1", "bank2", "claim"
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            UPDATE declarations SET state = 'paid', lodged_at = '2026-12-20T10:00:00Z';
+            INSERT INTO assessments
+                SELECT 'bill', id, 1, 'final', 100000, 10000, 0, 0, 10000, NULL, lodged_at
+                FROM declarations;
+            INSERT INTO assessment_lines
+                SELECT 'item', 'bill', id, '8517.12', description, quantity_milli,
+                       100000, 10000, 0, 'ad_valorem', 1000, 0, NULL, NULL, NULL
+                FROM declaration_lines;
+            INSERT INTO payments (id, trader_id, amount_cents, method, reference, received_at, created_at)
+                SELECT 'bank1', id, 11500, 'transfer', 'BANK', '2026-12-22T12:00:00Z', created_at
+                FROM traders;
+            INSERT INTO payments (id, trader_id, amount_cents, method, reference, received_at, created_at)
+                SELECT 'bank2', id, 2400, 'transfer', 'BANK2', '2026-12-23T12:00:00Z', created_at
+                FROM traders;
+            INSERT INTO payment_allocations
+                VALUES ('allocation', 'bank1', 'bill', 10000, '2026-12-22T12:00:00Z');
+            INSERT INTO refund_claims (id, assessment_id, trader_id, amount_cents, reason, state, opened_at)
+                SELECT 'claim', 'bill', id, 1300, 'excess', 'approved', created_at FROM traders;
+        """)
     # Version 25 did not write per-receipt amounts in payout events.
-    cid = desk(f"payment refund-open --assessment {aid} --amount 13 --reason excess")["claim"]
-    desk(f"payment refund-submit --claim {cid}")
-    desk(f"payment refund-decide --claim {cid} --approve")
     clock = FixedClock(parse_instant("2026-12-30T10:00:00Z"))
     with Store(database, clock=clock) as store, store.transaction("legacy") as session:
         repos = Repos.of(session)
@@ -405,7 +425,7 @@ def test_all_filtered_reports(desk: Command) -> None:
     lodge(desk, at=now)
     pay(desk, 24, now)
     commands = []
-    for name, cmd in root.commands["report"].commands.items():
+    for name, cmd in cast(click.Group, root.commands["report"]).commands.items():
         options = {o for p in cmd.params for o in p.opts}
         if "--trader" not in options:
             continue
@@ -750,7 +770,7 @@ def test_typed_last_day(desk: Command, tmp_path: Path, monkeypatch: pytest.Monke
         result = desk(f"report documents --since 2026-11-30 --until {end}")
         assert "NOV" in str(result)
         assert "DEC" not in str(result)
-    for name, cmd in root.commands["report"].commands.items():
+    for name, cmd in cast(click.Group, root.commands["report"]).commands.items():
         options = {o for p in cmd.params for o in p.opts}
         if {"--since", "--until"} <= options:
             arg = " --trader FOX" if name == "statement" else ""

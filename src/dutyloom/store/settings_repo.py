@@ -110,7 +110,8 @@ class SettingsRepo:
     def _record_terms(self, key: str, value: str, now: str) -> None:
         if key in (TAX_RATE_KEY, FEE_PER_LINE_KEY):
             self.session.execute(
-                "INSERT INTO pricing_terms (kind, subject, starts_at, terms) VALUES ('settings', ?, ?, ?)",
+                "INSERT INTO pricing_terms (kind, subject, effective_from, terms) "
+                "VALUES ('settings', ?, ?, ?)",
                 (key, now, value),
             )
 

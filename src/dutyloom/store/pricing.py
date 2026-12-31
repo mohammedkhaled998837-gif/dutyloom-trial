@@ -71,23 +71,23 @@ class PricingTerms:
         rows = self.session.query(
             """
             WITH ranked AS (
-                SELECT subject, terms, starts_at, ROW_NUMBER() OVER (
+                SELECT subject, terms, effective_from, ROW_NUMBER() OVER (
                     PARTITION BY subject ORDER BY
-                        CASE WHEN starts_at > ? THEN 1 ELSE 0 END,
-                        CASE WHEN starts_at <= ? THEN starts_at END DESC,
-                        CASE WHEN starts_at > ? THEN revision END ASC, revision DESC
+                        CASE WHEN effective_from > ? THEN 1 ELSE 0 END,
+                        CASE WHEN effective_from <= ? THEN effective_from END DESC,
+                        CASE WHEN effective_from > ? THEN revision END ASC, revision DESC
                 ) AS choice
-                FROM pricing_terms WHERE kind = ? AND revision <= ?
+                FROM pricing_terms WHERE kind = ? AND revision < ?
                   AND subject IN (SELECT value FROM json_each(?))
             )
-            SELECT subject, terms, starts_at FROM ranked WHERE choice = 1
+            SELECT subject, terms, effective_from FROM ranked WHERE choice = 1
             """,
-            (stamp, stamp, stamp, kind, self.revision, json.dumps(subjects)),
+            (stamp, stamp, stamp, kind, self.revision + 1, json.dumps(subjects)),
         )
         found: dict[str, str] = {}
         for row in rows:
             subject = text_of(row, "subject")
-            start = optional_text_of(row, "starts_at")
+            start = optional_text_of(row, "effective_from")
             if start is not None and start > stamp:
                 self.notices.append(
                     f"The filing predates the history for {subject}. Using the first recorded terms."

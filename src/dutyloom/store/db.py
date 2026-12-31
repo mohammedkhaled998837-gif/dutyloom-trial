@@ -175,6 +175,7 @@ class Store:
         timezone: tzinfo = UTC,
         random_bytes: Callable[[int], bytes] | None = None,
         timeout: float = BUSY_TIMEOUT_MS / 1000,
+        read_only: bool = False,
         retry_policy: RetryPolicy | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -182,6 +183,7 @@ class Store:
         self.clock: Clock = clock or SystemClock()
         self.timezone: tzinfo = timezone
         self._timeout = timeout
+        self._read_only = read_only
         self._connection: sqlite3.Connection | None = None
         self._depth = 0
         self._ids = IdAllocator(self.clock, random_bytes) if random_bytes else IdAllocator(self.clock)
@@ -189,12 +191,18 @@ class Store:
         self._sleep = sleep
 
     def connect(self) -> sqlite3.Connection:
-        """Open the database, apply pragmas and make the file private."""
+        """Open a read snapshot or prepare a private, writable database."""
         if self._connection is not None:
             return self._connection
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self._read_only:
+            target = self.path.resolve().as_uri() + "?mode=ro"
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            target = str(self.path)
         try:
-            connection = sqlite3.connect(str(self.path), timeout=self._timeout, isolation_level=None)
+            connection = sqlite3.connect(
+                target, uri=self._read_only, timeout=self._timeout, isolation_level=None
+            )
         except sqlite3.Error as exc:
             raise DutyloomError(
                 ErrorCode.DATABASE_UNAVAILABLE,
@@ -207,11 +215,16 @@ class Store:
             connection.create_function(
                 "desk_month", 1, lambda stamp: month_key(parse_instant(stamp), tz), deterministic=True
             )
-            connection.execute("PRAGMA journal_mode = WAL")
+            if not self._read_only:
+                connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-            connection.execute("PRAGMA synchronous = NORMAL")
-            self.path.chmod(0o600)
+            if self._read_only:
+                # All checks see one snapshot, including commits still in the WAL.
+                connection.execute("BEGIN")
+            else:
+                connection.execute("PRAGMA synchronous = NORMAL")
+                self.path.chmod(0o600)
         except BaseException:
             connection.close()
             raise
