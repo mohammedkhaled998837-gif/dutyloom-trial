@@ -518,7 +518,7 @@ wheels = [
 
 [[package]]
 name = "dutyloom"
-version = "0.7.583"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },

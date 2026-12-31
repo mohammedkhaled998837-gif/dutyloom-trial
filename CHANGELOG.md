@@ -5,6 +5,8 @@ the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
 ### Fixed
 
 - `data metrics --output prometheus` now reports health, schema version and open
