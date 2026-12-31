@@ -7,13 +7,12 @@ plan is read from the same walk the real run makes rather than a second guess at
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any, cast
 
 import click
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 from tests.factories import Factories
 
 
@@ -36,7 +35,7 @@ def _pay(cli: Callable[..., CliResult], amount: str, reference: str) -> str:
         "--reference",
         reference,
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
         "--no-allocate",
     )
     assert paid.code == 0, paid.text

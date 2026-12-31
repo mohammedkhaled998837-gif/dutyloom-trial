@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
-from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.domain.plans import PlanService
 from dutyloom.money import Money
 from dutyloom.reports import actions
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _report(repos: Repos) -> actions.ActionList:
@@ -19,7 +19,7 @@ def _report(repos: Repos) -> actions.ActionList:
     The CLI writes with the system clock and the store fixture has a pinned one, so
     a list built from the fixture clock would judge rows written months later.
     """
-    return actions.build(repos, now=datetime.now(tz=UTC))
+    return actions.build(repos, now=desk_now())
 
 
 class TestActionList:
@@ -33,21 +33,21 @@ class TestActionList:
     def test_an_old_lodged_declaration_becomes_routine_work(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos
     ) -> None:
-        later = datetime.now(tz=UTC) + timedelta(days=30)
+        later = desk_now() + timedelta(days=30)
         kinds = {row.kind for row in actions.build(repos, now=later).rows}
         assert any(kind.startswith("declaration_") for kind in kinds)
 
     def test_a_licence_ending_soon_blocks(
         self, cli: Callable[..., CliResult], seeded: dict[str, str], repos: Repos
     ) -> None:
-        moment = datetime.now(tz=UTC).replace(year=2026, month=12, day=10)
+        moment = desk_now().replace(year=2026, month=12, day=10)
         kinds = {row.kind for row in actions.build(repos, now=moment).blocking}
         assert "licence_expiring" in kinds
 
     def test_the_order_puts_blocking_items_first(
         self, cli: Callable[..., CliResult], lodged: dict[str, str], repos: Repos
     ) -> None:
-        moment = datetime.now(tz=UTC).replace(year=2026, month=12, day=10)
+        moment = desk_now().replace(year=2026, month=12, day=10)
         report = actions.build(repos, now=moment)
         priorities = [row.priority.rank for row in report.rows]
         assert priorities == sorted(priorities)
@@ -90,7 +90,7 @@ class TestActionList:
             "B-SOON",
             "surety",
             Money(100_000),
-            datetime.now(tz=UTC) + timedelta(days=10),
+            desk_now() + timedelta(days=10),
         )
         kinds = {row.kind for row in _report(repos).blocking}
         assert "bond_expiring" in kinds

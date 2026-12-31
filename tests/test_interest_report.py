@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 import pytest
 
-from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.rates import Rate
 from dutyloom.reports import interest
 from dutyloom.reports.month_close import MonthWindow
 from dutyloom.spec.enums import DeclarationState
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -24,7 +23,7 @@ def _json(result: CliResult) -> dict[str, Any]:
 
 
 def _month() -> str:
-    return datetime.now(tz=UTC).strftime("%Y-%m")
+    return desk_now().strftime("%Y-%m")
 
 
 def _clock_month(repos: Repos) -> MonthWindow:

@@ -9,6 +9,7 @@ from typing import Any
 from dutyloom.clock import UTC
 from dutyloom.reports import shipments
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -18,7 +19,7 @@ def _json(result: CliResult) -> dict[str, Any]:
 
 
 def _shipment(cli: Callable[..., CliResult], reference: str, *, days_ago: int = 0) -> None:
-    arrival = (datetime.now(tz=UTC) - timedelta(days=days_ago)).isoformat()
+    arrival = (desk_now() - timedelta(days=days_ago)).isoformat()
     added = cli(
         "shipment",
         "add",

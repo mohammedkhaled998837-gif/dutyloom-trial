@@ -9,6 +9,7 @@ from typing import Any
 from dutyloom.clock import UTC
 from dutyloom.reports import volume
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 NOW = datetime(2026, 3, 2, 9, 30, tzinfo=UTC)
 
@@ -20,7 +21,7 @@ def _json(result: CliResult) -> dict[str, Any]:
 
 
 def _this_month() -> str:
-    return datetime.now(tz=UTC).strftime("%Y-%m")
+    return desk_now().strftime("%Y-%m")
 
 
 class TestVolumeCommand:
@@ -65,7 +66,7 @@ class TestVolumeCommand:
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
         )
         assert paid.code == 0, paid.text
         assert cli("declaration", "release", "--declaration", "DECL-1").code == 0

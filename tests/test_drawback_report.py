@@ -13,6 +13,7 @@ from dutyloom.reports import drawback
 from dutyloom.spec.drawback import DrawbackClaim
 from dutyloom.spec.enums import DrawbackState
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 NOW = datetime(2026, 3, 2, 9, 30, tzinfo=UTC)
 
@@ -37,7 +38,7 @@ def _claim(
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
     )
     assert paid.code == 0, paid.text
     assert cli("config", "set-drawback", "--rate", rate, "--window-days", str(window)).code == 0

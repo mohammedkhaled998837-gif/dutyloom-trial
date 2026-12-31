@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 
 import pytest
 
-from dutyloom.clock import UTC
 from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.reports.month_close import MonthWindow
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _this_month() -> str:
     """The month the CLI's own clock is in, so the fixtures land inside it."""
-    return datetime.now(tz=UTC).strftime("%Y-%m")
+    return desk_now().strftime("%Y-%m")
 
 
 class TestMonthWindow:

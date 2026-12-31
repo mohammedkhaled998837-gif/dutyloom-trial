@@ -13,6 +13,7 @@ from dutyloom.rates import Rate
 from dutyloom.reports import waivers
 from dutyloom.spec.enums import DeclarationState
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 NOW = datetime(2026, 3, 2, 9, 30, tzinfo=UTC)
 
@@ -124,13 +125,13 @@ class TestWaiverMoney:
     def test_state_of_reads_the_day_it_is_given(self) -> None:
         from dutyloom.store.waivers_repo import InterestWaiver
 
-        today = datetime.now(tz=UTC).date()
+        today = desk_now().date()
         waiver = InterestWaiver(
             id="wvr_1",
             declaration_id="dcl_1",
             assessment_id="asm_1",
             reason="goodwill",
-            waived_at=datetime.now(tz=UTC),
+            waived_at=desk_now(),
             waived_by="tester",
             expires_on=today + timedelta(days=1),
         )

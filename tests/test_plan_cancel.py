@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -42,7 +41,7 @@ def _pay_first(cli: Callable[..., CliResult], lodged: dict[str, str], plan_id: s
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
         "--no-allocate",
     )
     assert paid.code == 0, paid.text

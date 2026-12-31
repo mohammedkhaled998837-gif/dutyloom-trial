@@ -19,6 +19,7 @@ from dutyloom.money import Money
 from dutyloom.spec.enums import PaymentMethod
 from dutyloom.store.billing_repo import PaymentDraft
 from dutyloom.store.sql import limit_tail
+from tests.desk_day import desk_now
 
 
 class TestLimitTail:
@@ -55,7 +56,7 @@ def three_payments(seeded: dict[str, str], repos: Repos) -> list[str]:
     # The two oldest are spent, so the queue has one row: the newest.
     repos.session.execute(
         "UPDATE payments SET reversed_at = ? WHERE id IN (?, ?)",
-        (datetime.now(tz=UTC).isoformat(), ids[0], ids[1]),
+        (desk_now().isoformat(), ids[0], ids[1]),
     )
     return ids
 

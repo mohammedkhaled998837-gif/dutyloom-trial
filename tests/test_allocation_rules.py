@@ -9,11 +9,11 @@ hitting a unique key, and a declaration paid in full that never reached paid.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -35,7 +35,7 @@ def _pay(
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
         "--reference",
         reference,
     ]
@@ -93,7 +93,7 @@ class TestAllocationGuards:
                 "--method",
                 "transfer",
                 "--received-at",
-                datetime.now(tz=UTC).isoformat(),
+                desk_now().isoformat(),
                 "--no-allocate",
             )
         )
@@ -125,7 +125,7 @@ class TestAllocationGuards:
                 "--instalments",
                 "2",
                 "--first-due",
-                (datetime.now(tz=UTC).date() + timedelta(days=3)).isoformat(),
+                (desk_now().date() + timedelta(days=3)).isoformat(),
                 "--interval-days",
                 "30",
             )
@@ -202,7 +202,7 @@ class TestSettlement:
                 "--instalments",
                 "2",
                 "--first-due",
-                (datetime.now(tz=UTC).date() + timedelta(days=3)).isoformat(),
+                (desk_now().date() + timedelta(days=3)).isoformat(),
                 "--interval-days",
                 "30",
             )

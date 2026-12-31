@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -78,7 +77,7 @@ class TestStages:
             "--reference",
             "TRX-C",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
         )
         assert paid.code == 0, paid.text
         released = cli("declaration", "release", "--declaration", "DECL-1")

@@ -8,7 +8,7 @@ cannot tell which door turned it away.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 import pytest
 
@@ -16,6 +16,7 @@ from dutyloom.errors import DutyloomError, ErrorCode
 from dutyloom.money import Money
 from dutyloom.spec.plans import Instalment
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 from tests.factories import Factories
 
 
@@ -60,7 +61,7 @@ class TestTheRule:
             "--instalments",
             "2",
             "--first-due",
-            (datetime.now(tz=timezone.utc).date() + timedelta(days=3)).isoformat(),
+            (desk_now().date() + timedelta(days=3)).isoformat(),
             "--interval-days",
             "30",
         ).payload

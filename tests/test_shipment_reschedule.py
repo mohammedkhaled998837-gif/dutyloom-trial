@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -81,11 +82,9 @@ class TestReschedule:
 
 
 def _future_shipment(cli: Callable[..., CliResult], days: int = 10) -> str:
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
-    from dutyloom.clock import UTC
-
-    arrival = (datetime.now(tz=UTC) + timedelta(days=days)).isoformat()
+    arrival = (desk_now() + timedelta(days=days)).isoformat()
     added = cli(
         "shipment",
         "add",

@@ -9,6 +9,7 @@ from typing import Any
 from dutyloom.clock import UTC
 from dutyloom.reports import licences
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _soon() -> str:
@@ -17,7 +18,7 @@ def _soon() -> str:
     The report reads the wall clock, so a hard-coded date turns the test red the day after it was
     written: a licence that was expiring yesterday is expired today.
     """
-    return datetime.now(tz=UTC).date().isoformat()
+    return desk_now().date().isoformat()
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -74,7 +75,7 @@ class TestLicencesCommand:
         assert row["authority"] == "FOOD-AUTH"
         assert row["trader"] == "ACME"
         assert row["heading"] == "2202.10"
-        expected = (datetime(2026, 12, 31, tzinfo=UTC).date() - datetime.now(tz=UTC).date()).days
+        expected = (datetime(2026, 12, 31, tzinfo=UTC).date() - desk_now().date()).days
         assert row["days_left"] == expected
         assert payload["active"] + payload["expiring"] + payload["expired"] == 1
 

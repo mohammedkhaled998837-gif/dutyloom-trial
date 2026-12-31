@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from dutyloom.money import Money
 from dutyloom.reports import duty_matrix
 from dutyloom.reports.month_close import MonthWindow
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -20,7 +19,7 @@ def _json(result: CliResult) -> dict[str, Any]:
 
 
 def _month() -> str:
-    return datetime.now(tz=UTC).strftime("%Y-%m")
+    return desk_now().strftime("%Y-%m")
 
 
 class TestDutyMatrixCommand:
@@ -106,7 +105,7 @@ class TestMatrixArithmetic:
             duty_matrix.MatrixRow(heading="a", description="", months=(Money(10), Money(20))),
             duty_matrix.MatrixRow(heading="b", description="", months=(Money(5), Money(7))),
         )
-        matrix = duty_matrix.DutyMatrix(labels=("2026-01", "2026-02"), rows=rows, as_of=datetime.now(tz=UTC))
+        matrix = duty_matrix.DutyMatrix(labels=("2026-01", "2026-02"), rows=rows, as_of=desk_now())
         totals = matrix.column_totals()
         assert [total.cents for total in totals] == [15, 27]
         assert matrix.total.cents == 42

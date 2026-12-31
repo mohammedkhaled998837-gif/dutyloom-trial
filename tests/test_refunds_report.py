@@ -12,6 +12,7 @@ from dutyloom.reports import refunds
 from dutyloom.spec.enums import RefundState
 from dutyloom.spec.refunds import RefundClaim
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -32,7 +33,7 @@ def _open_claim(cli: Callable[..., CliResult], lodged: dict[str, str], amount: s
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
     )
     assert paid.code == 0, paid.text
     amended = cli("declaration", "amend", "--declaration", "DECL-1", "--reason", "value corrected")

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
-from dutyloom.clock import UTC
 from dutyloom.reports import bonds
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -24,7 +24,7 @@ def _bond(
     days: int = 90,
     limit: str = "10000",
 ) -> None:
-    until = (datetime.now(tz=UTC) + timedelta(days=days)).isoformat()
+    until = (desk_now() + timedelta(days=days)).isoformat()
     added = cli(
         "bond",
         "add",
@@ -105,7 +105,7 @@ class TestBondStatus:
         from dutyloom.spec.billing import Bond
         from dutyloom.spec.enums import BondKind, BondState
 
-        now = datetime.now(tz=UTC)
+        now = desk_now()
         return Bond(
             id="bnd_1",
             trader_id="trd_1",
@@ -121,15 +121,15 @@ class TestBondStatus:
 
     def test_a_closed_bond_is_closed_whatever_the_date(self) -> None:
         bond = self._bond(400, state="closed")
-        assert bonds.status_of(bond, datetime.now(tz=UTC).date()) == bonds.CLOSED
+        assert bonds.status_of(bond, desk_now().date()) == bonds.CLOSED
 
     def test_a_past_bond_is_expired(self) -> None:
         bond = self._bond(-1)
-        assert bonds.status_of(bond, datetime.now(tz=UTC).date()) == bonds.EXPIRED
+        assert bonds.status_of(bond, desk_now().date()) == bonds.EXPIRED
 
     def test_the_last_day_itself_is_expiring(self) -> None:
         bond = self._bond(0)
-        assert bonds.status_of(bond, datetime.now(tz=UTC).date()) == bonds.EXPIRING
+        assert bonds.status_of(bond, desk_now().date()) == bonds.EXPIRING
 
     def test_headroom_is_the_limit_less_what_is_drawn(self) -> None:
         bond = self._bond(100)

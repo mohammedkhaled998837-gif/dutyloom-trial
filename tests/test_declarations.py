@@ -7,6 +7,7 @@ from collections.abc import Callable
 import pytest
 
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _draft(
@@ -832,11 +833,9 @@ class TestInterestWaivers:
     def test_a_temporary_waiver_carries_its_last_day(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        from datetime import datetime, timedelta
+        from datetime import timedelta
 
-        from dutyloom.clock import UTC
-
-        until = (datetime.now(tz=UTC).date() + timedelta(days=30)).isoformat()
+        until = (desk_now().date() + timedelta(days=30)).isoformat()
         result = cli(
             "declaration",
             "waive-interest",
@@ -884,11 +883,9 @@ class TestInterestWaivers:
     def test_a_waiver_can_be_renewed_and_keeps_its_history(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        from datetime import datetime, timedelta
+        from datetime import timedelta
 
-        from dutyloom.clock import UTC
-
-        today = datetime.now(tz=UTC).date()
+        today = desk_now().date()
         first = cli(
             "declaration",
             "waive-interest",

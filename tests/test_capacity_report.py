@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.money import Money
 from dutyloom.reports import capacity
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 class TestCapacity:
     def test_no_bond_means_nothing_can_be_lodged(
         self, cli: Callable[..., CliResult], seeded: dict[str, str], repos: Repos
     ) -> None:
-        report = capacity.build(repos, now=datetime.now(tz=UTC))
+        report = capacity.build(repos, now=desk_now())
         assert report.bonds == ()
         assert report.headroom.cents == 0
         assert report.lodge_ready is False
@@ -31,9 +31,9 @@ class TestCapacity:
             "B-READY",
             "surety",
             Money(250_000),
-            datetime.now(tz=UTC) + timedelta(days=120),
+            desk_now() + timedelta(days=120),
         )
-        report = capacity.build(repos, now=datetime.now(tz=UTC), trader_id=trader.id)
+        report = capacity.build(repos, now=desk_now(), trader_id=trader.id)
         assert report.lodge_ready is True
         assert report.headroom.cents == 250_000
 
@@ -47,9 +47,9 @@ class TestCapacity:
             "B-OLD",
             "surety",
             Money(100_000),
-            datetime.now(tz=UTC) - timedelta(days=1),
+            desk_now() - timedelta(days=1),
         )
-        report = capacity.build(repos, now=datetime.now(tz=UTC), trader_id=trader.id)
+        report = capacity.build(repos, now=desk_now(), trader_id=trader.id)
         assert len(report.bonds) == 1
         assert report.bonds[0].usable is False
         assert report.headroom.cents == 0
@@ -58,14 +58,14 @@ class TestCapacity:
     def test_a_live_licence_reports_the_days_it_has_left(
         self, cli: Callable[..., CliResult], seeded: dict[str, str], repos: Repos
     ) -> None:
-        report = capacity.build(repos, now=datetime.now(tz=UTC))
+        report = capacity.build(repos, now=desk_now())
         assert report.licences
         assert all(line.days_left >= 0 for line in report.licences)
 
     def test_an_expired_licence_is_not_listed(
         self, cli: Callable[..., CliResult], seeded: dict[str, str], repos: Repos
     ) -> None:
-        later = datetime.now(tz=UTC) + timedelta(days=400)
+        later = desk_now() + timedelta(days=400)
         report = capacity.build(repos, now=later)
         assert report.licences == ()
 

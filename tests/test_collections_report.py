@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from dutyloom.money import Money
 from dutyloom.reports import methods
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -36,7 +35,7 @@ def _pay(cli: Callable[..., CliResult], amount: str, method: str, at: str) -> st
 
 
 def _month() -> str:
-    return datetime.now(tz=UTC).strftime("%Y-%m")
+    return desk_now().strftime("%Y-%m")
 
 
 class TestCollectionsCommand:
@@ -51,7 +50,7 @@ class TestCollectionsCommand:
         assert payload["month"] == _month()
 
     def test_each_method_is_its_own_row(self, cli: Callable[..., CliResult], seeded: dict[str, str]) -> None:
-        now = datetime.now(tz=UTC).isoformat()
+        now = desk_now().isoformat()
         _pay(cli, "100", "transfer", now)
         _pay(cli, "40", "cash", now)
         _pay(cli, "10", "cash", now)
@@ -66,7 +65,7 @@ class TestCollectionsCommand:
         assert payload["net"] == "$150.00"
 
     def test_the_biggest_net_comes_first(self, cli: Callable[..., CliResult], seeded: dict[str, str]) -> None:
-        now = datetime.now(tz=UTC).isoformat()
+        now = desk_now().isoformat()
         _pay(cli, "20", "cash", now)
         _pay(cli, "200", "transfer", now)
         rows = _json(cli("report", "collections", "--month", _month()))["methods"]
@@ -75,7 +74,7 @@ class TestCollectionsCommand:
     def test_a_reversal_is_taken_out_of_the_net(
         self, cli: Callable[..., CliResult], seeded: dict[str, str]
     ) -> None:
-        now = datetime.now(tz=UTC).isoformat()
+        now = desk_now().isoformat()
         payment = _pay(cli, "100", "cheque", now)
         assert cli("payment", "reverse", "--payment", payment, "--reason", "bounced").code == 0
         payload = _json(cli("report", "collections", "--month", _month()))
@@ -105,7 +104,7 @@ class TestCollectionsCommand:
 
 class TestByTrader:
     def test_the_flag_shows_who_paid(self, cli: Callable[..., CliResult], lodged: dict[str, str]) -> None:
-        _pay(cli, "50.00", "transfer", datetime.now(tz=UTC).isoformat())
+        _pay(cli, "50.00", "transfer", desk_now().isoformat())
         payload = _json(cli("report", "collections", "--month", _month(), "--by-trader"))
         assert payload["grouped_by"] == "trader"
         row = payload["rows"][0]
@@ -116,7 +115,7 @@ class TestByTrader:
     def test_the_default_stays_one_row_per_method(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        _pay(cli, "50.00", "transfer", datetime.now(tz=UTC).isoformat())
+        _pay(cli, "50.00", "transfer", desk_now().isoformat())
         payload = _json(cli("report", "collections", "--month", _month()))
         assert payload["grouped_by"] == "method"
         assert payload["methods"][0]["method"] == "transfer"
@@ -124,7 +123,7 @@ class TestByTrader:
     def test_a_reversal_stays_in_the_trader_row(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        payment_id = _pay(cli, "50.00", "cheque", datetime.now(tz=UTC).isoformat())
+        payment_id = _pay(cli, "50.00", "cheque", desk_now().isoformat())
         reversed_ok = cli(
             "payment",
             "reverse",
@@ -171,8 +170,8 @@ class TestReversedOnly:
     def test_the_flag_keeps_the_methods_that_lost_money(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        kept = _pay(cli, "50.00", "cheque", datetime.now(tz=UTC).isoformat())
-        _pay(cli, "20.00", "transfer", datetime.now(tz=UTC).isoformat())
+        kept = _pay(cli, "50.00", "cheque", desk_now().isoformat())
+        _pay(cli, "20.00", "transfer", desk_now().isoformat())
         assert cli("payment", "reverse", "--payment", kept, "--reason", "bounced").code == 0
         payload = _json(cli("report", "collections", "--month", _month(), "--reversed-only"))
         assert [row["method"] for row in payload["methods"]] == ["cheque"]
@@ -180,7 +179,7 @@ class TestReversedOnly:
     def test_the_flag_keeps_the_traders_that_lost_money(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        kept = _pay(cli, "50.00", "cheque", datetime.now(tz=UTC).isoformat())
+        kept = _pay(cli, "50.00", "cheque", desk_now().isoformat())
         assert cli("payment", "reverse", "--payment", kept, "--reason", "bounced").code == 0
         payload = _json(cli("report", "collections", "--month", _month(), "--by-trader", "--reversed-only"))
         assert payload["rows"][0]["reversal_rate_bp"] == 10_000
@@ -188,6 +187,6 @@ class TestReversedOnly:
     def test_a_clean_month_reads_empty_under_the_flag(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        _pay(cli, "20.00", "transfer", datetime.now(tz=UTC).isoformat())
+        _pay(cli, "20.00", "transfer", desk_now().isoformat())
         payload = _json(cli("report", "collections", "--month", _month(), "--reversed-only"))
         assert payload["methods"] == []

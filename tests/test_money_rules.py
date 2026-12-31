@@ -11,14 +11,13 @@ Two defects found by a reading of the code, kept here so they cannot come back:
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 
-from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.ledger.balances import days_late, interest_for, late_interest_cents
 from dutyloom.money import Money
 from dutyloom.spec.assessments import AssessmentTotals
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 class TestPayableTotal:
@@ -151,7 +150,7 @@ class TestAuditVerbs:
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
         )
         assert payment.code == 0, payment.text
         assert payment.payload is not None
@@ -174,7 +173,7 @@ class TestAuditVerbs:
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
         )
         assert cli("declaration", "amend", "--declaration", "DECL-1", "--reason", "value corrected").code == 0
         assert cli("declaration", "set-costs", "--declaration", "DECL-1", "--freight", "10").code == 0
@@ -477,7 +476,7 @@ class TestInterestEverywhereItIsShown:
     ) -> None:
         from datetime import timedelta
 
-        due = datetime.now(tz=UTC).date() + timedelta(days=10)
+        due = desk_now().date() + timedelta(days=10)
         assert (
             cli(
                 "payment",

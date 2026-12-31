@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
-from dutyloom.clock import UTC
 from dutyloom.reports import transit
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -18,7 +18,7 @@ def _json(result: CliResult) -> dict[str, Any]:
 
 
 def _bond(cli: Callable[..., CliResult], reference: str = "BND-1") -> None:
-    until = (datetime.now(tz=UTC) + timedelta(days=200)).isoformat()
+    until = (desk_now() + timedelta(days=200)).isoformat()
     added = cli(
         "bond",
         "add",

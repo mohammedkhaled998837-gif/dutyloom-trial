@@ -7,12 +7,11 @@ refused rather than doubled.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -28,7 +27,7 @@ def _file(tmp_path: Path, rows: list[str], name: str = "bank.csv") -> Path:
 
 
 def _now() -> str:
-    return datetime.now(tz=UTC).isoformat()
+    return desk_now().isoformat()
 
 
 class TestImport:

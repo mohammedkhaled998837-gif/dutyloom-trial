@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from dutyloom.clock import UTC
 from dutyloom.domain.context import Repos
 from dutyloom.domain.plans import PlanService
 from dutyloom.reports import forecast
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _now() -> datetime:
-    return datetime.now(tz=UTC)
+    return desk_now()
 
 
 class TestForecast:

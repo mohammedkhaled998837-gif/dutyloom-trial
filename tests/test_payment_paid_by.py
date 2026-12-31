@@ -7,11 +7,10 @@ allocations against the assessment - not the payments the trader sent.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -32,7 +31,7 @@ def _payment(cli: Callable[..., CliResult], amount: str) -> str:
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
         )
     )
     return str(payload["payment"]["id"])

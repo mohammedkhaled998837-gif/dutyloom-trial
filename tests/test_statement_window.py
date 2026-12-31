@@ -12,8 +12,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -52,7 +52,7 @@ class TestTheWindow:
     def test_a_window_opens_with_what_came_before_it(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        now = datetime.now(tz=UTC)
+        now = desk_now()
         _pay(cli, "100.00", "BANK-1", now - timedelta(days=30))
 
         full = _json(cli("report", "statement", "--trader", "ACME"))
@@ -68,7 +68,7 @@ class TestTheWindow:
     def test_a_window_that_starts_after_everything_opens_at_the_closing(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        now = datetime.now(tz=UTC)
+        now = desk_now()
         _pay(cli, "100.00", "BANK-2", now - timedelta(days=10))
         later = _json(
             cli("report", "statement", "--trader", "ACME", "--since", (now + timedelta(days=1)).isoformat())
@@ -79,7 +79,7 @@ class TestTheWindow:
     def test_an_until_keeps_the_later_movement_out(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        now = datetime.now(tz=UTC)
+        now = desk_now()
         _pay(cli, "100.00", "BANK-3", now)
         earlier = _json(
             cli("report", "statement", "--trader", "ACME", "--until", (now - timedelta(days=1)).isoformat())
@@ -93,7 +93,7 @@ class TestTheBalanceAgrees:
     def test_closing_balance_is_what_is_owed_less_the_credit_held(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        now = datetime.now(tz=UTC)
+        now = desk_now()
         _pay(cli, "500.00", "BANK-4", now)
 
         statement = _json(cli("report", "statement", "--trader", "ACME"))

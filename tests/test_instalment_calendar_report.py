@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -72,9 +73,6 @@ class TestInstalmentCalendar:
         plan_id = _plan(cli, lodged, instalments=1, first_due="2027-02-10")
         shown = _json(cli("payment", "plan-show", "--plan", plan_id))["rows"][0]
         amount = str(shown["rows"][0]["amount"]).lstrip("$")
-        from datetime import datetime
-
-        from dutyloom.clock import UTC
 
         paid = cli(
             "payment",
@@ -86,7 +84,7 @@ class TestInstalmentCalendar:
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
             "--no-allocate",
         )
         assert paid.code == 0, paid.text

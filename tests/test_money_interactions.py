@@ -13,13 +13,12 @@ database, so a command run inside one would wait on its own lock.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
-MONTH = datetime.now(tz=UTC).strftime("%Y-%m")
+MONTH = desk_now().strftime("%Y-%m")
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -40,7 +39,7 @@ def _pay(cli: Callable[..., CliResult], amount: str, reference: str) -> dict[str
             "--method",
             "transfer",
             "--received-at",
-            datetime.now(tz=UTC).isoformat(),
+            desk_now().isoformat(),
             "--reference",
             reference,
         )

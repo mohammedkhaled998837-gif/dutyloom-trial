@@ -8,11 +8,10 @@ report chases charges the money in hand already answers.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
-from dutyloom.clock import UTC
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -55,7 +54,7 @@ def _payment(cli: Callable[..., CliResult], amount: str, *, no_allocate: bool = 
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
     ]
     if no_allocate:
         argv.append("--no-allocate")

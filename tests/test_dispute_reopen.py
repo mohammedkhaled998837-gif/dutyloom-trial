@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 
 def _json(result: CliResult) -> dict[str, Any]:
@@ -29,9 +30,6 @@ def _settle(cli: Callable[..., CliResult], dispute_id: str, *, withdrawn: bool =
 
 def _overpay(cli: Callable[..., CliResult], lodged: dict[str, str]) -> None:
     """Leave $10.00 overpaid, which is what a refund against a dispute needs."""
-    from datetime import datetime
-
-    from dutyloom.clock import UTC
 
     cents = round(float(lodged["total"].lstrip("$")) * 100) + 1_000
     paid = cli(
@@ -44,7 +42,7 @@ def _overpay(cli: Callable[..., CliResult], lodged: dict[str, str]) -> None:
         "--method",
         "transfer",
         "--received-at",
-        datetime.now(tz=UTC).isoformat(),
+        desk_now().isoformat(),
     )
     assert paid.code == 0, paid.text
 

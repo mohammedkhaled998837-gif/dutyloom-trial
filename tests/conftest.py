@@ -19,10 +19,11 @@ from typing import Any
 import pytest
 
 from dutyloom.cli.app import main
-from dutyloom.clock import UTC, FixedClock
+from dutyloom.clock import UTC, FixedClock, SystemClock
 from dutyloom.domain.context import Repos
 from dutyloom.store.db import Store
 from dutyloom.store.migrations import apply_migrations
+from tests.desk_day import desk_now
 from tests.factories import Factories
 from tests.fingerprint import fingerprint
 
@@ -297,6 +298,12 @@ def csv_file(tmp_path: Path) -> Callable[[str, str], Path]:
         return path
 
     return write
+
+
+@pytest.fixture(autouse=True)
+def _desk_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start the program's one wall clock on the suite's day; see ``tests/desk_day.py``."""
+    monkeypatch.setattr(SystemClock, "now", lambda _self: desk_now())
 
 
 @pytest.fixture(autouse=True)

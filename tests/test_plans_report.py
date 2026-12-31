@@ -10,6 +10,7 @@ from dutyloom.clock import UTC
 from dutyloom.money import Money
 from dutyloom.reports import plans
 from tests.conftest import CliResult
+from tests.desk_day import desk_now
 
 NOW = datetime(2026, 3, 2, 9, 30, tzinfo=UTC)
 
@@ -51,7 +52,7 @@ class TestPlansCommand:
     def test_a_future_plan_owes_money_and_is_not_late(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        due = datetime.now(tz=UTC).date() + timedelta(days=30)
+        due = desk_now().date() + timedelta(days=30)
         plan = _plan(cli, lodged, first_due=due)
         payload = _json(cli("report", "plans"))
         row = payload["rows"][0]
@@ -69,7 +70,7 @@ class TestPlansCommand:
     def test_a_past_first_instalment_is_late(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        due = datetime.now(tz=UTC).date() - timedelta(days=10)
+        due = desk_now().date() - timedelta(days=10)
         _plan(cli, lodged, first_due=due)
         payload = _json(cli("report", "plans"))
         row = payload["rows"][0]
@@ -88,7 +89,7 @@ class TestPlansCommand:
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
         assert cli("config", "set-late-interest", "--rate", "24%").code == 0
-        _plan(cli, lodged, first_due=datetime.now(tz=UTC).date() - timedelta(days=100))
+        _plan(cli, lodged, first_due=desk_now().date() - timedelta(days=100))
         payload = _json(cli("report", "plans"))
         assert payload["interest"] != "$0.00"
         assert payload["rows"][0]["interest"] == payload["interest"]
@@ -97,7 +98,7 @@ class TestPlansCommand:
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
         assert cli("config", "set-late-interest", "--rate", "24%").code == 0
-        _plan(cli, lodged, first_due=datetime.now(tz=UTC).date() + timedelta(days=5))
+        _plan(cli, lodged, first_due=desk_now().date() + timedelta(days=5))
         payload = _json(cli("report", "plans"))
         assert payload["interest"] == "$0.00"
         assert payload["rows"][0]["interest"] == "$0.00"
@@ -154,7 +155,7 @@ class TestPlansByTraderCommand:
     def test_an_open_plan_appears_per_trader(
         self, cli: Callable[..., CliResult], lodged: dict[str, str]
     ) -> None:
-        due = (datetime.now(tz=UTC) - timedelta(days=40)).date()
+        due = (desk_now() - timedelta(days=40)).date()
         _plan(cli, lodged, first_due=due)
         payload = _json(cli("report", "plans-by-trader"))
         row = payload["rows"][0]
